@@ -238,11 +238,20 @@ async function main() {
     await db.exec(`SELECT public.provision_student_credential('${IDS.studentSuspended}', 'student.susp', '111111');`);
   });
 
-  // Issue bound student sessions (each returns unique sessionId bound into JWT claims)
-  const sessTokA = (await db.query(`SELECT public.issue_student_session('student.a', '123456') AS res;`)).rows[0].res.sessionId;
-  const sessTokB = (await db.query(`SELECT public.issue_student_session('student.b', '654321') AS res;`)).rows[0].res.sessionId;
-  const sessTokC = (await db.query(`SELECT public.issue_student_session('student.c', '333333') AS res;`)).rows[0].res.sessionId;
-  const sessTokD = (await db.query(`SELECT public.issue_student_session('student.d', '444444') AS res;`)).rows[0].res.sessionId;
+  // Issue bound student sessions via service_role (native auth_session_id distinct from ledger row id)
+  async function issueBoundSession(username, pin, studentId) {
+    const issued = (await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.issue_student_session('${username}', '${pin}') AS res;`))).rows[0].res;
+    const authSid = crypto.randomUUID();
+    await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.bind_student_auth_session('${issued.sessionId}', '${studentId}', '${authSid}');`));
+    return { ledgerId: issued.sessionId, authSid };
+  }
+
+  const sessA = await issueBoundSession('student.a', '123456', IDS.studentA);
+  const sessB = await issueBoundSession('student.b', '654321', IDS.studentB);
+  const sessTokA = sessA.authSid;
+  const sessTokB = sessB.authSid;
 
   const sess1Res = await asRole(db, 'authenticated', IDS.teacherActive, async () => {
     const r = await db.query(`SELECT public.create_classroom_session('Session 1', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`);
@@ -320,24 +329,42 @@ async function main() {
     );
   });
 
-  await runTest('TEST-08', 'JWT session binding: revoking Session A does not leave Session A valid when Session B is active', async () => {
-    const sessTokA2 = (await db.query(`SELECT public.issue_student_session('student.a', '123456') AS res;`)).rows[0].res.sessionId;
-    // Revoke ONLY Session A (sessTokA) via revoke_my_current_student_session
+  await runTest('TEST-08', 'CRITICAL-01: Native auth_session_id binding, Session A vs B isolation, no ledger-ID fallback', async () => {
+    const sA1 = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const sA2 = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // Both independent native sessions are valid
+    assert((await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sA1.authSid)).rows[0].ok === true, 'Session A1 should be valid');
+    assert((await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sA2.authSid)).rows[0].ok === true, 'Session A2 should be valid');
+
+    // Revoke ONLY Session A1
     await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.revoke_my_current_student_session();`), sessTokA);
+      db.query(`SELECT public.revoke_my_current_student_session();`), sA1.authSid);
 
-    const checkA = await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sessTokA);
-    assert(checkA.rows[0].ok === false, 'Revoked Session A JWT must fail even while Session B is active');
+    assert((await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sA1.authSid)).rows[0].ok === false, 'Revoked Session A1 must fail');
+    assert((await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sA2.authSid)).rows[0].ok === true, 'Session A2 must remain valid');
 
-    const checkB = await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sessTokA2);
-    assert(checkB.rows[0].ok === true, 'Active Session B JWT must remain valid');
+    // Using ledger row ID as JWT session_id MUST fail (legacy fallback removed)
+    assert((await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), sA2.ledgerId)).rows[0].ok === false, 'Ledger row ID must NOT work as JWT session_id');
 
-    // Unbound JWT (no current_session_id) must also fail
-    const checkUnbound = await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), null);
-    assert(checkUnbound.rows[0].ok === false, 'Unbound JWT without current_session_id must be rejected');
+    // Unbound legacy row (auth_session_id IS NULL) MUST fail even if JWT session_id equals its row id
+    const unbound = (await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.issue_student_session('student.a', '123456') AS res;`))).rows[0].res;
+    assert((await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`), unbound.sessionId)).rows[0].ok === false, 'Unbound legacy session must be rejected');
+
+    // Rebinding an already-bound session to a different auth_session_id MUST be rejected
+    await expectError(
+      () => asRole(db, 'service_role', null, () =>
+        db.query(`SELECT public.bind_student_auth_session('${sA2.ledgerId}', '${IDS.studentA}', '${crypto.randomUUID()}');`)),
+      /already bound/i,
+      'Rebinding bound session to different Auth session must throw'
+    );
   });
 
   await runTest('TEST-09', 'Suspended teachers cannot reset student PINs', async () => {
@@ -361,15 +388,15 @@ async function main() {
   });
 
   await runTest('TEST-11', 'HIGH-01: Indistinguishable errors across nonexistent, wrong PIN, locked, and suspended accounts', async () => {
-    const nonexistent = (await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('no.such.user', '123456') AS res;`))).rows[0].res;
-    const wrongPin = (await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('student.b', '000000') AS res;`))).rows[0].res;
-    const suspended = (await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('student.susp', '111111') AS res;`))).rows[0].res;
+    const nonexistent = (await asRole(db, 'service_role', null, () => db.query(`SELECT public.authenticate_student('no.such.user', '123456') AS res;`))).rows[0].res;
+    const wrongPin = (await asRole(db, 'service_role', null, () => db.query(`SELECT public.authenticate_student('student.b', '000000') AS res;`))).rows[0].res;
+    const suspended = (await asRole(db, 'service_role', null, () => db.query(`SELECT public.authenticate_student('student.susp', '111111') AS res;`))).rows[0].res;
 
     // Trigger 5-attempt lockout on student.c
     for (let i = 0; i < 5; i++) {
-      await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('student.c', '000000');`));
+      await asRole(db, 'service_role', null, () => db.query(`SELECT public.authenticate_student('student.c', '000000');`));
     }
-    const locked = (await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('student.c', '333333') AS res;`))).rows[0].res;
+    const locked = (await asRole(db, 'service_role', null, () => db.query(`SELECT public.authenticate_student('student.c', '333333') AS res;`))).rows[0].res;
 
     assert(nonexistent.error === 'Invalid username or PIN code.', 'Nonexistent account error must be generic');
     assert(wrongPin.error === 'Invalid username or PIN code.', 'Wrong PIN error must be generic');
@@ -378,10 +405,10 @@ async function main() {
   });
 
   await runTest('TEST-12', 'Expired student sessions are rejected server-side', async () => {
-    const issued = (await db.query(`SELECT public.issue_student_session('student.d', '444444') AS res;`)).rows[0].res;
-    await db.exec(`UPDATE public.student_sessions SET expires_at = now() - INTERVAL '1 minute' WHERE id = '${issued.sessionId}';`);
+    const sD = await issueBoundSession('student.d', '444444', IDS.studentD);
+    await db.exec(`UPDATE public.student_sessions SET expires_at = now() - INTERVAL '1 minute' WHERE id = '${sD.ledgerId}';`);
     const expCheck = await asRole(db, 'authenticated', IDS.studentD, () =>
-      db.query(`SELECT public.has_active_student_session('${IDS.studentD}') AS ok;`), issued.sessionId);
+      db.query(`SELECT public.has_active_student_session('${IDS.studentD}') AS ok;`), sD.authSid);
     assert(expCheck.rows[0].ok === false, 'Expired session must be rejected');
   });
 
@@ -518,8 +545,8 @@ async function main() {
       const r = await db.query(`SELECT public.create_classroom_session('Balanced Test', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`);
       return r.rows[0].res;
     }));
-    const sTokB = (await db.query(`SELECT public.issue_student_session('student.b', '654321') AS res;`)).rows[0].res.sessionId;
-    const sTokD = (await db.query(`SELECT public.issue_student_session('student.d', '444444') AS res;`)).rows[0].res.sessionId;
+    const sTokB = (await issueBoundSession('student.b', '654321', IDS.studentB)).authSid;
+    const sTokD = (await issueBoundSession('student.d', '444444', IDS.studentD)).authSid;
 
     const jB = (await asRole(db, 'authenticated', IDS.studentB, () =>
       db.query(`SELECT public.join_classroom_session('${sessConc.code}', 'B', '🚀', 'alpha') AS res;`), sTokB)).rows[0].res;
@@ -536,7 +563,7 @@ async function main() {
   });
 
   await runTest('TEST-24', 'CRITICAL-03: Session-scoped problems, cross-module rejection, attempt limits & all 7 modules', async () => {
-    const sessTokB2 = (await db.query(`SELECT public.issue_student_session('student.b', '654321') AS res;`)).rows[0].res.sessionId;
+    const sessTokB2 = (await issueBoundSession('student.b', '654321', IDS.studentB)).authSid;
 
     // 1. Unassigned problem rejected
     const unassigned = (await asRole(db, 'authenticated', IDS.studentB, () =>
@@ -621,35 +648,57 @@ async function main() {
     );
   });
 
-  // Test 27: Server-authoritative record_learning_activity & replay/cross-module/suspension checks
-  await runTest('TEST-27', 'CRITICAL-02: record_learning_activity computes XP server-side, blocks replays & cross-module cheats', async () => {
-    const sTokB3 = (await db.query(`SELECT public.issue_student_session('student.b', '654321') AS res;`)).rows[0].res.sessionId;
-    const authSidB3 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-    await asRole(db, 'service_role', null, () =>
-      db.query(`SELECT public.bind_student_auth_session('${sTokB3}', '${IDS.studentB}', '${authSidB3}');`));
+  // Test 27: CRITICAL-03 Server-controlled activity attempts, anti-replay, incorrect accounting & ledger integrity
+  await runTest('TEST-27', 'CRITICAL-03: Attempt issuance, XP anti-replay, incorrect accounting, cross-student/expired/limit checks', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
 
-    // Wrong answer awards 0 XP
-    const wrongXp = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('fraction-zirna', 'fraction-team-1', '99:99', 'comp-wrong-1') AS res;`), authSidB3)).rows[0].res;
-    assert(wrongXp.success === true && wrongXp.isCorrect === false && wrongXp.xpAwarded === 0, 'Wrong answer must award 0 XP');
+    // 1. Incorrect answer: 0 XP, does NOT increment daily_activity.challenges_count or minutes_spent
+    const attWrong = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+    assert(attWrong.success === true && attWrong.attemptId, 'Should issue server attempt');
 
-    // Correct answer awards 100 XP & unlocks first-steps achievement
-    const okXp = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('fraction-zirna', 'fraction-team-1', '4:1', 'comp-ok-1') AS res;`), authSidB3)).rows[0].res;
-    assert(okXp.success === true && okXp.isCorrect === true && okXp.xpAwarded === 100, 'Correct answer must award 100 XP');
+    const wrongRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${attWrong.attemptId}', '99:99', 'comp-w-1') AS res;`), sB.authSid)).rows[0].res;
+    assert(wrongRes.success === true && wrongRes.isCorrect === false && wrongRes.xpAwarded === 0, 'Incorrect answer must award 0 XP');
 
-    const ach = await db.query(`SELECT is_unlocked FROM public.user_achievements WHERE user_id = '${IDS.studentB}' AND achievement_id = 'first-steps';`);
-    assert(ach.rows[0]?.is_unlocked === true, 'Server should unlock first-steps achievement');
+    const dailyAfterWrong = await db.query(`SELECT COALESCE(SUM(challenges_count),0)::int AS cnt, COALESCE(SUM(minutes_spent),0)::int AS mins FROM public.daily_activity WHERE user_id = '${IDS.studentB}';`);
+    assert(dailyAfterWrong.rows[0].cnt === 0 && dailyAfterWrong.rows[0].mins === 0, 'Incorrect answer must NOT increment daily challenges or minutes');
 
-    // Duplicate completion_id replay rejected
-    const replay = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('fraction-zirna', 'fraction-team-1', '4:1', 'comp-ok-1') AS res;`), authSidB3)).rows[0].res;
-    assert(replay.success === false && /Duplicate/i.test(replay.error), 'Replayed completion_id must be rejected');
+    // 2. Cross-student attempt submission rejected
+    const crossStu = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.record_learning_activity('${attWrong.attemptId}', '4:1', 'comp-cross-stu') AS res;`), sA.authSid)).rows[0].res;
+    assert(crossStu.success === false && /another student/i.test(crossStu.error), 'Cross-student attempt must be rejected');
 
-    // Cross-module activity rejected
-    const crossMod = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('optics-lab', 'fraction-team-1', '4:1', 'comp-cross-1') AS res;`), authSidB3)).rows[0].res;
-    assert(crossMod.success === false && /not registered for this module/i.test(crossMod.error), 'Cross-module activity must be rejected');
+    // 3. Forged attempt ID rejected
+    const forgedAtt = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${crypto.randomUUID()}', '4:1', 'comp-forged') AS res;`), sB.authSid)).rows[0].res;
+    assert(forgedAtt.success === false && /not found/i.test(forgedAtt.error), 'Forged attempt ID must be rejected');
+
+    // 4. Correct completion awards 100 XP once; replay with NEW completion_id rejected
+    const attOk = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+    const okRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${attOk.attemptId}', '4:1', 'comp-ok-1') AS res;`), sB.authSid)).rows[0].res;
+    assert(okRes.success === true && okRes.isCorrect === true && okRes.xpAwarded === 100, 'Correct answer must award 100 XP');
+
+    // Duplicate same attempt rejected
+    const dupAtt = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${attOk.attemptId}', '4:1', 'comp-ok-2') AS res;`), sB.authSid)).rows[0].res;
+    assert(dupAtt.success === false && /no longer active/i.test(dupAtt.error), 'Duplicate attempt submission must be rejected');
+
+    // Requesting a fresh attempt for already-completed activity rejected (anti-replay)
+    const replayIss = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+    assert(replayIss.success === false && /already completed/i.test(replayIss.error), 'Cannot issue new rewardable attempt after completion');
+
+    // 5. Expired attempt rejected
+    const attExp = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-pred-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+    await db.exec(`UPDATE public.student_activity_attempts SET expires_at = now() - INTERVAL '1 minute' WHERE id = '${attExp.attemptId}';`);
+    const expRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${attExp.attemptId}', '30', 'comp-exp') AS res;`), sB.authSid)).rows[0].res;
+    assert(expRes.success === false && /expired/i.test(expRes.error), 'Expired attempt must be rejected');
   });
 
   // Test 28: Non-admin cannot adjust XP; admin adjustment is audited
@@ -663,6 +712,39 @@ async function main() {
     const adj = (await asRole(db, 'authenticated', IDS.admin, () =>
       db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentB}', 25, 'Verified Olympiad bonus') AS ok;`))).rows[0].ok;
     assert(adj === true, 'Admin XP adjustment should succeed and log audit');
+  });
+
+  // Test 29: CRITICAL-02 Legacy public session RPC revocations & PostgreSQL catalog privilege verification
+  await runTest('TEST-29', 'CRITICAL-02: Legacy session RPCs revoked from anon/authenticated and verified in pg_proc', async () => {
+    await expectError(
+      () => asRole(db, 'anon', null, () => db.query(`SELECT public.issue_student_session('student.b', '654321');`)),
+      /permission denied/i, 'Anon issue_student_session must be denied'
+    );
+    await expectError(
+      () => asRole(db, 'anon', null, () => db.query(`SELECT public.verify_student_session('tok');`)),
+      /permission denied/i, 'Anon verify_student_session must be denied'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () => db.query(`SELECT public.issue_student_session('student.b', '654321');`), sessTokB),
+      /permission denied/i, 'Authenticated issue_student_session must be denied'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () => db.query(`SELECT public.bind_student_auth_session('${crypto.randomUUID()}', '${IDS.studentB}', '${crypto.randomUUID()}');`), sessTokB),
+      /permission denied/i, 'Authenticated bind_student_auth_session must be denied'
+    );
+
+    const privs = await db.query(`
+      SELECT
+        has_function_privilege('anon', 'public.issue_student_session(text, text)', 'EXECUTE') AS anon_issue,
+        has_function_privilege('authenticated', 'public.issue_student_session(text, text)', 'EXECUTE') AS auth_issue,
+        has_function_privilege('service_role', 'public.issue_student_session(text, text)', 'EXECUTE') AS svc_issue,
+        has_function_privilege('anon', 'public.authenticate_student(text, text)', 'EXECUTE') AS anon_auth,
+        has_function_privilege('authenticated', 'public.bind_student_auth_session(uuid, uuid, uuid)', 'EXECUTE') AS auth_bind,
+        has_function_privilege('service_role', 'public.bind_student_auth_session(uuid, uuid, uuid)', 'EXECUTE') AS svc_bind
+    `);
+    const p = privs.rows[0];
+    assert(p.anon_issue === false && p.auth_issue === false && p.svc_issue === true, 'issue_student_session must be service_role only');
+    assert(p.anon_auth === false && p.auth_bind === false && p.svc_bind === true, 'authenticate_student and bind_student_auth_session must be service_role only');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

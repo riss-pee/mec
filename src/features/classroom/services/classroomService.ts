@@ -12,6 +12,8 @@ let activeRealtimeChannel: any = null;
 let activeCloudSessionId: string | null = null;
 let activeCloudTeamId: TeamId | null = null;
 
+export const getActiveCloudSessionId = (): string | null => activeCloudSessionId;
+
 const DEV_PROBLEM_ANSWERS: Record<string, { answer: string; points: number }> = {
   'fraction-team-1': { answer: '4:1', points: 100 },
   'grid-collab-1': { answer: '75', points: 100 },

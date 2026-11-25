@@ -1,6 +1,7 @@
 import { Achievement, ActivityItem, CoursePathway, DayStreakStatus, StudentAnalytics } from '../types';
 import { MODULES_REGISTRY } from '../../../data/modulesRegistry';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabase';
+import { getActiveCloudSessionId } from '../../classroom/services/classroomService';
 
 const LOCAL_ACHIEVEMENTS_KEY = 'zirna_user_achievements_v1';
 const LOCAL_ACTIVITY_LOG_KEY = 'zirna_user_activity_log_v1';
@@ -233,6 +234,8 @@ export interface RecordActivityRequest {
   activityId: string;
   answer: string;
   completionId: string;
+  attemptId?: string;
+  sessionId?: string | null;
   moduleTitle?: string;
   activityName?: string;
   category?: ActivityItem['category'];
@@ -245,18 +248,56 @@ export interface RecordActivityResult {
   totalPoints?: number;
 }
 
+export const issueLearningAttempt = async (
+  moduleId: string,
+  activityId: string,
+  sessionId?: string | null
+): Promise<{ attemptId: string; expiresAt: string; attemptNumber: number }> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('issue_learning_attempt', {
+      p_module_id: moduleId,
+      p_activity_id: activityId,
+      p_session_id: sessionId || null,
+    });
+
+    if (error || !data || !data.success || !data.attemptId) {
+      throw new Error(data?.error || error?.message || 'Unable to issue server learning attempt.');
+    }
+
+    return {
+      attemptId: data.attemptId,
+      expiresAt: data.expiresAt,
+      attemptNumber: Number(data.attemptNumber ?? 1),
+    };
+  }
+
+  if (isDevFallback) {
+    return {
+      attemptId: `dev_att_${Date.now()}`,
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      attemptNumber: 1,
+    };
+  }
+
+  throw new Error('Progress service unavailable: Cloud connection required.');
+};
+
 /**
- * Records a completed learning activity.
- * In production: delegates strictly to server-authoritative `record_learning_activity` RPC.
- * Never trusts client-supplied XP, points, or correctness.
+ * Records a completed learning activity against a server-issued attempt.
+ * In production: delegates strictly to `issue_learning_attempt` + `record_learning_activity` RPCs.
+ * Never trusts client-supplied XP, points, correctness, or client-only completion IDs.
  */
 export const recordCompletedActivity = async (
   req: RecordActivityRequest
 ): Promise<RecordActivityResult> => {
   if (isSupabaseConfigured && supabase) {
+    const resolvedSessionId = req.sessionId !== undefined ? req.sessionId : getActiveCloudSessionId();
+    const attemptId =
+      req.attemptId ||
+      (await issueLearningAttempt(req.moduleId, req.activityId, resolvedSessionId)).attemptId;
+
     const { data, error } = await supabase.rpc('record_learning_activity', {
-      p_module_id: req.moduleId,
-      p_activity_id: req.activityId,
+      p_attempt_id: attemptId,
       p_answer: req.answer,
       p_completion_id: req.completionId,
     });
@@ -266,7 +307,7 @@ export const recordCompletedActivity = async (
     }
 
     const item: ActivityItem = {
-      id: data.activityId || req.completionId,
+      id: data.activityId || attemptId,
       moduleId: req.moduleId,
       moduleTitle: req.moduleTitle || req.moduleId,
       activityName: req.activityName || req.activityId,
@@ -305,13 +346,15 @@ export const recordCompletedActivity = async (
       category: req.category || 'classroom',
     };
 
-    const logs = getActivityLog();
-    if (!logs.some((l) => l.id === fullItem.id)) {
-      logs.unshift(fullItem);
-      try {
-        localStorage.setItem(LOCAL_ACTIVITY_LOG_KEY, JSON.stringify(logs.slice(0, 50)));
-      } catch {
-        // Ignore storage issues
+    if (isCorrect) {
+      const logs = getActivityLog();
+      if (!logs.some((l) => l.id === fullItem.id)) {
+        logs.unshift(fullItem);
+        try {
+          localStorage.setItem(LOCAL_ACTIVITY_LOG_KEY, JSON.stringify(logs.slice(0, 50)));
+        } catch {
+          // Ignore storage issues
+        }
       }
     }
     return { item: fullItem, isCorrect, xpAwarded };
