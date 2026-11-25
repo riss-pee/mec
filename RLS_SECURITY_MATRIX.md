@@ -2,7 +2,7 @@
 
 **Document ID:** SEC-RLS-MATRIX-01  
 **Project:** ZIRNA STEM Studio (MEC)  
-**Revision:** Phase 1.1 Hardening  
+**Revision:** Phase 1.1.1 Critical Security Hardening  
 **Target Branch:** `audit/phase-1`  
 **Date:** November 2026  
 **Auditor / Security Architect:** Antigravity Application Security & Database Architecture Engine  
@@ -27,9 +27,13 @@
 | **`public.student_credentials`** | **NONE** (Revoked) | **NONE** (Revoked) | **NONE** (Revoked) | Cascade from Profile | **Zero client table access**. Read/write mediated exclusively through `authenticate_student()` and `provision_student_credential()`. |
 | **`public.classrooms`** | Enrolled Students, Owner Teacher, Admin | Certified Teachers (`is_teacher()`), Admin | Classroom Teacher (`teacher_id = auth.uid()`), Admin | Classroom Teacher, Admin | Teachers can only manage classrooms they own. Students cannot modify classrooms. |
 | **`public.classroom_members`** | Enrolled Student, Classroom Teacher, Admin | Classroom Teacher, Admin | Admin only | Classroom Teacher, Admin | Links students to classrooms. Unrelated teachers cannot inspect or enroll students. |
-| **`public.classroom_sessions`** | Public (Lobby/Active) or Host/Admin | Certified Teachers (`is_teacher()`), Admin | Session Host (`host_id = auth.uid()`), Admin | Session Host, Admin | Host ownership required for status changes. Anonymous users cannot mutate sessions. |
-| **`public.session_participants`**| Public (In Session) | Self (`user_id = auth.uid()`) or RPC | Self or Admin | Session Host, Admin | Anti-tampering: students cannot modify other students' participant records. |
-| **`public.teams`** | Public (In Session) | Session Host (via RPC) | **NONE** (Direct write revoked; RPC only) | Session Host (Cascade) | Score updates must execute through `submit_classroom_score()` RPC with anti-cheat point limits. |
+| **`public.classroom_sessions`** | Session Members, Host, or Admin (`authenticated`) | Certified Teachers (`is_teacher()`), Admin | Session Host (`host_id = auth.uid()`), Admin | Session Host, Admin | Anon access revoked. Code lookup happens strictly inside `join_classroom_session()` RPC. |
+| **`public.session_participants`**| Session Members, Host, or Admin (`authenticated`) | **NONE** (Direct insert revoked; `join_classroom_session` RPC) | **NONE** (Direct update revoked; narrow RPCs only) | Session Host, Admin | Anti-tampering: students cannot modify scores, team assignments, or other participants. |
+| **`public.teams`** | Session Members, Host, or Admin (`authenticated`) | Session Host (via RPC) | **NONE** (Direct write revoked; RPC only) | Session Host (Cascade) | Score updates must execute through `submit_classroom_score()` RPC with server-side answer validation. |
+| **`public.classroom_problems`** | **NONE** (Revoked) | Admin/Service only | Admin/Service only | Admin/Service only | Expected answers hidden from client roles; evaluated inside `submit_classroom_score()`. |
+| **`public.classroom_score_submissions`** | **NONE** (Revoked) | **NONE** (RPC only) | **NONE** | Cascade | Enforces unique `submission_id` idempotency and submission rate limiting. |
+| **`public.student_sessions`** | **NONE** (Revoked) | **NONE** (RPC only) | **NONE** (RPC only) | Cascade | Tracks SHA-256 hashes of short-lived student session tokens; revoked on logout/suspension. |
+| **`public.auth_rate_limits`** | **NONE** (Revoked) | **NONE** (RPC only) | **NONE** (RPC only) | **NONE** | IP-bucket request throttling beyond per-account lockout. |
 | **`public.classroom_teams`** | Enrolled Classroom Members, Teacher, Admin | Classroom Teacher (`is_teacher()`), Admin | Classroom Teacher, Admin | Classroom Teacher, Admin | Squad teams for persistent classrooms. |
 | **`public.team_members`** | Classroom Members, Teacher, Admin | Classroom Teacher, Admin | Classroom Teacher, Admin | Classroom Teacher, Admin | Squad roster mapping. |
 | **`public.teacher_applications`**| Admin only (`is_admin()`) | Public visitors (submission) | Admin only (`is_admin()`) | Admin only (`is_admin()`) | Institutional accreditation. Only verified MEC directors can review and approve applications. |
@@ -61,11 +65,14 @@ This prevents malicious search-path hijacking attacks.
 | `public.authenticate_student(p_username, p_pin)` | `JSONB` | `anon, authenticated` | Validates username and salted Bcrypt PIN hash. Enforces 5-attempt lockout (15 mins). Never returns pin hash. |
 | `public.provision_student_credential(p_student_id, p_username, p_pin)` | `boolean` | `authenticated` | Restricts provisioning to verified active teachers/admins. Inserts salted Bcrypt hash into `student_credentials`. |
 | `public.reset_student_pin(p_student_id, p_new_pin)` | `boolean` | `authenticated` | Restricts PIN reset to student's assigned teacher or admin. |
-| `public.log_admin_audit_event(p_action, p_target, p_details, p_status)` | `UUID` | `authenticated` | Restricts audit creation to verified admins. Pulls admin ID and email authoritatively from server context. |
-| `public.admin_update_user_status(p_user_id, p_new_status, p_reason)` | `boolean` | `authenticated` | Atomically updates `profiles.status` and logs audit entry. |
-| `public.admin_update_user_role(p_user_id, p_new_role, p_reason)` | `boolean` | `authenticated` | Atomically updates `profiles.role` and logs audit entry. |
+| `public.log_admin_audit_event(p_action, p_target, p_details, p_status)` | `UUID` | **REVOKED** (Internal RPC only) | Internal-only helper called inside atomic admin RPCs. No hardcoded email/IP fallbacks. |
+| `public.admin_update_user_status(p_user_id, p_new_status, p_reason)` | `boolean` | `authenticated` | Atomically updates `profiles.status`, revokes `student_sessions`, and logs audit entry. |
+| `public.admin_update_user_role(p_user_id, p_new_role, p_reason)` | `boolean` | `authenticated` | Requires `is_super_admin` for admin role changes; blocks self-modification. |
 | `public.admin_terminate_session(p_session_id, p_reason)` | `boolean` | `authenticated` | Atomically completes live session and logs audit entry. |
+| `public.admin_delete_user_account(p_user_id, p_reason)` | `boolean` | `authenticated` | Atomically deletes credentials, sessions, profile, and logs audit entry (`is_super_admin` for admins). |
 | `public.create_classroom_session(...)` | `JSONB` | `authenticated` | Verifies host is active teacher/admin. Initializes clean teams with 0 fake participants. |
-| `public.join_classroom_session(...)` | `JSONB` | `anon, authenticated` | Validates session code server-side and assigns balanced team. |
-| `public.submit_classroom_score(...)` | `JSONB` | `anon, authenticated` | Server-validates score points (0–100), updates participant and team scores atomically (anti-cheat). |
+| `public.join_classroom_session(...)` | `JSONB` | `authenticated` | Requires active authenticated user (`auth.uid()`), validates session code, assigns balanced team. |
+| `public.submit_classroom_score(...)` | `JSONB` | `authenticated` | Derives participant from `auth.uid()`, validates problem/answer server-side, enforces idempotency & rate limits. |
+| `public.set_participant_ready(...)` / `update_participant_display(...)` | `boolean` | `authenticated` | Narrow RPCs allowing participants to update only `is_ready`, `display_name`, or `avatar`. |
+| `public.can_access_session_realtime(p_topic)` | `boolean` | `authenticated` | Authorizes private `classroom_session_<uuid>` Realtime channels via `realtime.messages` RLS. |
 | `public.update_classroom_session_lifecycle(...)` | `boolean` | `authenticated` | Verifies caller is session host or admin before updating lifecycle state. |

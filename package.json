@@ -9,6 +9,7 @@
     "preview": "vite preview --port=3000",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
+    "test:security:db": "node scripts/db-security-tests.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "vite": "^6.2.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0",
     "@playwright/test": "^1.51.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.0.10",

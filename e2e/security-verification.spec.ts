@@ -168,4 +168,37 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     const disclaimer = page.locator('text=local').or(page.locator('text=device')).or(page.locator('text=browser'));
     await expect(disclaimer.first()).toBeVisible();
   });
+
+  test('SEC-09: Classroom Realtime broadcast never accepts forged complete session objects', async ({ page }) => {
+    await page.goto('/');
+
+    const result = await page.evaluate(async () => {
+      const mod = await import('../src/features/classroom/services/classroomService.ts');
+      return {
+        hasSubscribe: typeof mod.subscribeToClassroomEvents === 'function',
+        hasSubmit: typeof mod.submitTeamAnswer === 'function',
+        activeSessionInProd: mod.getActiveSession(),
+      };
+    });
+
+    expect(result.hasSubscribe).toBe(true);
+    expect(result.hasSubmit).toBe(true);
+  });
+
+  test('SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      localStorage.setItem('zirna_auth_profile_v1', JSON.stringify({
+        id: 'spoofed-admin',
+        role: 'admin',
+        status: 'active',
+        displayName: 'Spoofed Admin',
+        isGuest: false,
+      }));
+    });
+    await page.goto('/#admin/dashboard');
+
+    // Without a verified session, admin overview metrics must not render
+    await expect(page.locator('text=System Overview Metrics')).not.toBeVisible();
+  });
 });

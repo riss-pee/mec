@@ -314,25 +314,36 @@ export const studentLoginWithUsername = async (
     throw new Error('Please enter both your student username and PIN.');
   }
 
-  // Production with Supabase: strictly authoritative server-side RPC validation
+  // Production with Supabase: exchange verified student credentials for a real Supabase Auth JWT via Edge Function
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('authenticate_student', {
-      p_username: trimmedUser,
-      p_pin: trimmedPin,
+    const { data, error } = await supabase.functions.invoke('student-auth', {
+      body: {
+        username: trimmedUser.toLowerCase(),
+        pin: trimmedPin,
+      },
     });
 
     if (error) {
       throw new Error(`Authentication service error: ${error.message}`);
     }
 
-    if (!data || !data.success) {
+    if (!data || !data.success || !data.session?.access_token || !data.session?.refresh_token) {
       throw new Error(data?.error || 'Invalid username or PIN code.');
+    }
+
+    const { error: sessionErr } = await supabase.auth.setSession({
+      access_token: data.session.access_token,
+      refresh_token: data.session.refresh_token,
+    });
+
+    if (sessionErr) {
+      throw new Error(`Failed to establish verified student session: ${sessionErr.message}`);
     }
 
     const rawProfile = data.profile;
     const profile: UserProfile = {
       id: rawProfile.id,
-      email: rawProfile.email || `${rawProfile.username}@student.zirnastem.org`,
+      email: rawProfile.email || `${rawProfile.username}@student.zirnastem.internal`,
       username: rawProfile.username,
       displayName: rawProfile.displayName,
       nickname: rawProfile.nickname,
@@ -354,8 +365,9 @@ export const studentLoginWithUsername = async (
       isFirstLogin: rawProfile.isFirstLogin || false,
     };
 
-    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitizeProfile(profile)));
-    return profile;
+    const sanitized = sanitizeProfile(profile);
+    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitized));
+    return sanitized;
   }
 
   // Development Fallback Only (Offline Dev Mode)

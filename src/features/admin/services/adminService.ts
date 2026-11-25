@@ -214,6 +214,39 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       category: m.category,
     }));
 
+    // Compute real 7-day activity from learning_activity table
+    const sevenDaysAgo = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+    sevenDaysAgo.setUTCHours(0, 0, 0, 0);
+    const { data: recentRows, error: activityErr } = await supabase
+      .from('learning_activity')
+      .select('user_id, created_at')
+      .gte('created_at', sevenDaysAgo.toISOString());
+
+    if (activityErr) {
+      throw new Error(`Database error: Unable to retrieve weekly activity (${activityErr.message}).`);
+    }
+
+    const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const buckets: Array<{ dateKey: string; day: string; challenges: number; users: Set<string> }> = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(sevenDaysAgo.getTime() + i * 24 * 60 * 60 * 1000);
+      buckets.push({
+        dateKey: d.toISOString().slice(0, 10),
+        day: dayLabels[d.getUTCDay()],
+        challenges: 0,
+        users: new Set<string>(),
+      });
+    }
+
+    (recentRows || []).forEach((row: { user_id: string; created_at: string }) => {
+      const key = row.created_at?.slice(0, 10);
+      const bucket = buckets.find((b) => b.dateKey === key);
+      if (bucket) {
+        bucket.challenges += 1;
+        if (row.user_id) bucket.users.add(row.user_id);
+      }
+    });
+
     return {
       totalStudents: totalStudents || 0,
       totalTeachers: totalTeachers || 0,
@@ -222,15 +255,11 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       activeClassroomSessions: activeClassroomSessions || 0,
       totalCompletedChallenges: totalCompletedChallenges || 0,
       topModules,
-      weeklyActivity: [
-        { day: 'Mon', challenges: 142, activeUsers: 88 },
-        { day: 'Tue', challenges: 198, activeUsers: 112 },
-        { day: 'Wed', challenges: 260, activeUsers: 145 },
-        { day: 'Thu', challenges: 235, activeUsers: 130 },
-        { day: 'Fri', challenges: 310, activeUsers: 168 },
-        { day: 'Sat', challenges: 115, activeUsers: 64 },
-        { day: 'Sun', challenges: 85, activeUsers: 48 },
-      ],
+      weeklyActivity: buckets.map((b) => ({
+        day: b.day,
+        challenges: b.challenges,
+        activeUsers: b.users.size,
+      })),
     };
   }
 
@@ -379,16 +408,20 @@ export const updateUserRole = async (
 
 export const deleteUserAccount = async (userId: string): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('profiles').delete().eq('id', userId);
-    if (error) throw new Error(`Failed to delete account: ${error.message}`);
-
-    // Log deletion event via server-side RPC
-    await supabase.rpc('log_admin_audit_event', {
-      p_action: 'USER_DELETED_PERMANENTLY',
-      p_target_resource: `User: ${userId}`,
-      p_details: 'Account and associated learning records deleted per administrator action.',
-      p_status: 'flagged',
+    // Delete both auth.users and application records atomically via Edge Function + DB RPC
+    const { data: fnData, error: fnError } = await supabase.functions.invoke('admin-delete-user', {
+      body: {
+        userId,
+        reason: 'Account and associated learning records deleted per administrator action.',
+      },
     });
+
+    if (fnError) {
+      throw new Error(`Failed to delete user account: ${fnError.message}`);
+    }
+    if (!fnData?.success) {
+      throw new Error(fnData?.error || 'Failed to delete user account.');
+    }
     return;
   }
 
@@ -410,28 +443,26 @@ export const getModules = async (): Promise<AdminModuleConfig[]> => {
       throw new Error(`Failed to load module configs: ${error.message}`);
     }
 
-    if (data && data.length > 0) {
-      return data.map((m) => ({
-        id: m.id,
-        number: m.number,
-        title: m.title,
-        subtitle: m.subtitle,
-        category: m.category,
-        grade: m.grade,
-        isActive: m.is_active,
-        isFeatured: m.is_featured,
-        totalRuns: m.total_runs,
-        completionRate: m.completion_rate,
-        description: m.description,
-      }));
-    }
+    return (data || []).map((m) => ({
+      id: m.id,
+      number: m.number,
+      title: m.title,
+      subtitle: m.subtitle,
+      category: m.category,
+      grade: m.grade,
+      isActive: m.is_active,
+      isFeatured: m.is_featured,
+      totalRuns: m.total_runs,
+      completionRate: m.completion_rate,
+      description: m.description,
+    }));
   }
 
   if (isDevFallback) {
     return getDevStored<AdminModuleConfig[]>(ADMIN_MODULES_KEY, INITIAL_MODULES);
   }
 
-  return INITIAL_MODULES;
+  throw new Error('Service unavailable: Module configurations cannot be loaded.');
 };
 
 export const updateModuleConfig = async (
@@ -439,21 +470,14 @@ export const updateModuleConfig = async (
   updates: Partial<AdminModuleConfig>
 ): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
-    const dbUpdates: Record<string, any> = {};
-    if (updates.isActive !== undefined) dbUpdates.is_active = updates.isActive;
-    if (updates.isFeatured !== undefined) dbUpdates.is_featured = updates.isFeatured;
-    if (updates.title !== undefined) dbUpdates.title = updates.title;
-    if (updates.description !== undefined) dbUpdates.description = updates.description;
-
-    const { error } = await supabase.from('module_configs').update(dbUpdates).eq('id', moduleId);
-    if (error) throw new Error(`Failed to update module config: ${error.message}`);
-
-    await supabase.rpc('log_admin_audit_event', {
-      p_action: 'MODULE_CONFIG_UPDATED',
-      p_target_resource: `Module: ${moduleId}`,
-      p_details: `Admin modified module properties: ${Object.keys(updates).join(', ')}`,
-      p_status: 'success',
+    const { data: success, error } = await supabase.rpc('admin_update_module_config', {
+      p_module_id: moduleId,
+      p_updates: updates,
     });
+
+    if (error || !success) {
+      throw new Error(`Failed to update module config: ${error?.message || 'Unauthorized action'}`);
+    }
     return;
   }
 
@@ -480,6 +504,7 @@ export const getClassrooms = async (): Promise<AdminClassroomItem[]> => {
         name,
         grade,
         school_name,
+        status,
         created_at,
         teacher:teacher_id (
           display_name,
@@ -497,9 +522,9 @@ export const getClassrooms = async (): Promise<AdminClassroomItem[]> => {
       grade: c.grade,
       schoolName: c.school_name || 'Govt. Mizo School',
       teacherName: c.teacher?.display_name || 'Teacher',
-      teacherEmail: c.teacher?.email || 'teacher@zirnastem.org',
+      teacherEmail: c.teacher?.email || '',
       studentCount: 0,
-      status: 'active',
+      status: c.status || 'active',
       createdAt: c.created_at,
     }));
   }
@@ -516,12 +541,15 @@ export const updateClassroomStatus = async (
   status: 'active' | 'archived' | 'flagged'
 ): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
-    await supabase.rpc('log_admin_audit_event', {
-      p_action: 'CLASSROOM_STATUS_UPDATED',
-      p_target_resource: `Classroom: ${classroomId}`,
-      p_details: `Status set to ${status}`,
-      p_status: status === 'flagged' ? 'flagged' : 'success',
+    const { data: success, error } = await supabase.rpc('admin_update_classroom_status', {
+      p_classroom_id: classroomId,
+      p_status: status,
+      p_reason: `Classroom status updated to ${status}`,
     });
+
+    if (error || !success) {
+      throw new Error(`Failed to update classroom status: ${error?.message || 'Unauthorized action'}`);
+    }
     return;
   }
 
@@ -616,10 +644,32 @@ export const terminateLiveSession = async (
 };
 
 export const getPathways = async (): Promise<AdminCoursePathway[]> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('courses')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      throw new Error(`Failed to load learning pathways: ${error.message}`);
+    }
+
+    return (data || []).map((c: any, idx: number) => ({
+      id: c.id,
+      title: c.title,
+      tagline: c.tagline || '',
+      moduleIds: [],
+      displayOrder: idx + 1,
+      isFeatured: true,
+      color: c.color || '#FFD166',
+    }));
+  }
+
   if (isDevFallback) {
     return getDevStored<AdminCoursePathway[]>(ADMIN_PATHWAYS_KEY, INITIAL_PATHWAYS);
   }
-  return INITIAL_PATHWAYS;
+
+  throw new Error('Service unavailable: Learning pathways cannot be loaded.');
 };
 
 export const updatePathway = async (
@@ -677,23 +727,15 @@ export const updatePrivacyRequestStatus = async (
   adminNotes?: string
 ): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase
-      .from('privacy_requests')
-      .update({
-        status,
-        admin_notes: adminNotes,
-        resolved_at: new Date().toISOString(),
-      })
-      .eq('id', requestId);
-
-    if (error) throw new Error(`Failed to update privacy request: ${error.message}`);
-
-    await supabase.rpc('log_admin_audit_event', {
-      p_action: `PRIVACY_REQUEST_${status.toUpperCase()}`,
-      p_target_resource: `Request: ${requestId}`,
-      p_details: adminNotes || `Status updated to ${status}`,
-      p_status: 'success',
+    const { data: success, error } = await supabase.rpc('admin_update_privacy_request', {
+      p_request_id: requestId,
+      p_status: status,
+      p_admin_notes: adminNotes || null,
     });
+
+    if (error || !success) {
+      throw new Error(`Failed to update privacy request: ${error?.message || 'Unauthorized action'}`);
+    }
     return;
   }
 
@@ -725,7 +767,7 @@ export const getAuditLogs = async (): Promise<AdminAuditLog[]> => {
       action: l.action,
       targetResource: l.target_resource,
       details: l.details,
-      ipAddress: l.ip_address || '127.0.0.1',
+      ipAddress: l.ip_address || 'Unavailable',
       status: l.status,
     }));
   }
@@ -777,23 +819,13 @@ export const updatePlatformSettings = async (
   settings: Partial<PlatformSettings>
 ): Promise<PlatformSettings> => {
   if (isSupabaseConfigured && supabase) {
-    const dbSettings: Record<string, any> = {};
-    if (settings.maintenanceMode !== undefined) dbSettings.maintenance_mode = settings.maintenanceMode;
-    if (settings.publicRegistrationOpen !== undefined) dbSettings.public_registration_open = settings.publicRegistrationOpen;
-    if (settings.guestAccessEnabled !== undefined) dbSettings.guest_access_enabled = settings.guestAccessEnabled;
-    if (settings.strictChildPrivacy !== undefined) dbSettings.strict_child_privacy = settings.strictChildPrivacy;
-    if (settings.systemNoticeText !== undefined) dbSettings.system_notice_text = settings.systemNoticeText;
-    if (settings.systemNoticeActive !== undefined) dbSettings.system_notice_active = settings.systemNoticeActive;
-
-    const { error } = await supabase.from('platform_settings').update(dbSettings).eq('id', 'global_config');
-    if (error) throw new Error(`Failed to update platform settings: ${error.message}`);
-
-    await supabase.rpc('log_admin_audit_event', {
-      p_action: 'PLATFORM_SETTINGS_UPDATED',
-      p_target_resource: 'GLOBAL_CONFIG',
-      p_details: `Updated platform settings: ${Object.keys(settings).join(', ')}`,
-      p_status: 'success',
+    const { data: success, error } = await supabase.rpc('admin_update_platform_settings', {
+      p_settings: settings,
     });
+
+    if (error || !success) {
+      throw new Error(`Failed to update platform settings: ${error?.message || 'Unauthorized action'}`);
+    }
 
     return await getPlatformSettings();
   }

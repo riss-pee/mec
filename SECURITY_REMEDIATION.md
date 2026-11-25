@@ -2,7 +2,7 @@
 
 **Target Project:** ZIRNA STEM Studio (`fraction-zirna-suite` / `riss-pee/mec`)  
 **Target Branch:** `audit/phase-1`  
-**Revision:** Phase 1.1 Critical Security Corrections  
+**Revision:** Phase 1.1.1 Critical Security Corrections  
 **Date:** November 2026  
 **Security Lead & Architect:** Antigravity Audit & Remediation Engine  
 **Statutory Framework:** Digital Personal Data Protection Act, 2023 (DPDP Act, India), Information Technology Act 2000 & 2021 Rules, and OWASP Top 10 Web Application Security Standards.
@@ -75,6 +75,7 @@ All database changes are packaged as forward-only SQL migrations in `supabase/mi
 1. **`20261125000000_secure_student_credentials.sql`**: Table creation, legacy migration, `authenticate_student`, `provision_student_credential`, `reset_student_pin`.
 2. **`20261125010000_hardened_admin_audit_and_rbac.sql`**: Hardened `is_admin()` and `is_teacher()`, server-derived `log_admin_audit_event`, atomic status/role RPCs, direct insert revocation on `admin_audit_logs`.
 3. **`20261125020000_classroom_authoritative_persistence.sql`**: Hardened RLS for sessions/teams/participants, `create_classroom_session`, `join_classroom_session`, `submit_classroom_score`, `update_classroom_session_lifecycle`.
+4. **`20261125030000_phase_1_1_1_security_hardening.sql`**: Server-side problem/answer validation & idempotent scoring, strict participant/Realtime RLS, Edge-Function-backed student JWT sessions (`student-auth`), `auth_rate_limits` throttling, `is_super_admin` guards, atomic admin RPCs, and elimination of hardcoded email/IP fallbacks. See [`PHASE_1_1_1_REMEDIATION_REPORT.md`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/PHASE_1_1_1_REMEDIATION_REPORT.md) and [`PHASE_1_1_1_SECURITY_TEST_REPORT.md`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/PHASE_1_1_1_SECURITY_TEST_REPORT.md).
 
 ---
 

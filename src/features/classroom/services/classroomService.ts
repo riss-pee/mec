@@ -22,8 +22,8 @@ try {
 
 /**
  * Subscribes to authoritative classroom multiplayer events.
- * In production: binds to an authorized session-specific Supabase Realtime WebSocket channel.
- * In offline dev: uses BroadcastChannel.
+ * In production: verifies membership, binds to a private session-specific Realtime channel,
+ * and treats broadcast/postgres events strictly as refresh signals (never trusting client payloads).
  */
 export const subscribeToClassroomEvents = (
   arg1: string | ((session: ClassroomSession) => void),
@@ -32,43 +32,62 @@ export const subscribeToClassroomEvents = (
   const onUpdate = typeof arg1 === 'function' ? arg1 : (arg2 || (() => {}));
   const sessionIdOrCode = typeof arg1 === 'string' ? arg1 : 'all';
   const unsubscribers: Array<() => void> = [];
+  let isCancelled = false;
 
   if (isSupabaseConfigured && supabase) {
-    const channelName = sessionIdOrCode === 'all' ? 'zirna_classroom_live' : `classroom_session_${sessionIdOrCode}`;
-    if (activeRealtimeChannel) {
-      try {
-        activeRealtimeChannel.unsubscribe();
-      } catch {
-        // Ignore
-      }
+    if (sessionIdOrCode !== 'all') {
+      (async () => {
+        const authorizedSession = await getAuthoritativeSession(sessionIdOrCode);
+        if (isCancelled || !authorizedSession || !supabase) return;
+
+        const channelName = `classroom_session_${authorizedSession.id}`;
+        if (activeRealtimeChannel) {
+          try {
+            await supabase.removeChannel(activeRealtimeChannel);
+          } catch {
+            // Ignore cleanup errors
+          }
+          activeRealtimeChannel = null;
+        }
+
+        const channel = supabase.channel(channelName, {
+          config: { private: true, broadcast: { self: false } },
+        });
+        activeRealtimeChannel = channel;
+
+        channel
+          .on('broadcast', { event: 'SESSION_REFRESH' }, async () => {
+            const fresh = await getAuthoritativeSession(authorizedSession.id);
+            if (fresh && !isCancelled) onUpdate(fresh);
+          })
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'classroom_sessions', filter: `id=eq.${authorizedSession.id}` },
+            async () => {
+              const fresh = await getAuthoritativeSession(authorizedSession.id);
+              if (fresh && !isCancelled) onUpdate(fresh);
+            }
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'teams', filter: `session_id=eq.${authorizedSession.id}` },
+            async () => {
+              const fresh = await getAuthoritativeSession(authorizedSession.id);
+              if (fresh && !isCancelled) onUpdate(fresh);
+            }
+          )
+          .subscribe();
+
+        unsubscribers.push(() => {
+          if (supabase && channel) {
+            supabase.removeChannel(channel).catch(() => {});
+          }
+          if (activeRealtimeChannel === channel) {
+            activeRealtimeChannel = null;
+          }
+        });
+      })();
     }
-
-    activeRealtimeChannel = supabase.channel(channelName, {
-      config: { broadcast: { self: false } },
-    });
-
-    activeRealtimeChannel
-      .on('broadcast', { event: 'SESSION_STATE_UPDATE' }, ({ payload }: any) => {
-        if (payload?.session) {
-          onUpdate(payload.session);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'classroom_sessions' }, async () => {
-        if (sessionIdOrCode !== 'all') {
-          const fresh = await getAuthoritativeSession(sessionIdOrCode);
-          if (fresh) onUpdate(fresh);
-        }
-      })
-      .subscribe();
-
-    unsubscribers.push(() => {
-      try {
-        activeRealtimeChannel?.unsubscribe();
-        activeRealtimeChannel = null;
-      } catch {
-        // Clean
-      }
-    });
   }
 
   // Local dev BroadcastChannel fallback
@@ -85,6 +104,7 @@ export const subscribeToClassroomEvents = (
   }
 
   return () => {
+    isCancelled = true;
     unsubscribers.forEach((fn) => fn());
   };
 };
@@ -197,8 +217,8 @@ export const broadcastSessionUpdate = (session: ClassroomSession) => {
     if (isSupabaseConfigured && supabase && activeRealtimeChannel) {
       activeRealtimeChannel.send({
         type: 'broadcast',
-        event: 'SESSION_STATE_UPDATE',
-        payload: { session },
+        event: 'SESSION_REFRESH',
+        payload: { sessionId: session.id },
       }).catch(() => {});
     }
   } catch {
@@ -390,32 +410,43 @@ export const joinSessionWithCode = async (
 
 /**
  * Server-validated anti-cheat score submission via RPC.
+ * Never passes client-side isCorrect, points, or participantId in production.
  */
 export const submitTeamAnswer = async (
   teamId: TeamId,
-  isCorrect: boolean,
-  points: number,
+  isCorrectOrPayload:
+    | boolean
+    | { problemId: string; answer: string; submissionId?: string; sessionId?: string },
+  points = 100,
   participantId?: string,
   sessionId?: string
 ): Promise<ClassroomSession> => {
+  const isPayload = typeof isCorrectOrPayload === 'object' && isCorrectOrPayload !== null;
+  const resolvedSessionId = isPayload ? isCorrectOrPayload.sessionId || sessionId : sessionId;
+  const resolvedProblemId = isPayload ? isCorrectOrPayload.problemId : '';
+  const resolvedAnswer = isPayload ? isCorrectOrPayload.answer : '';
+  const resolvedSubmissionId =
+    (isPayload && isCorrectOrPayload.submissionId) ||
+    (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sub_${Date.now()}`);
+
   if (isSupabaseConfigured && supabase) {
-    if (!sessionId) {
-      throw new Error('Session ID required for score submission.');
+    if (!resolvedSessionId || !resolvedProblemId || !resolvedAnswer) {
+      throw new Error('Session ID, problem ID, and answer are required for score submission.');
     }
 
     const { data, error } = await supabase.rpc('submit_classroom_score', {
-      p_session_id: sessionId,
+      p_session_id: resolvedSessionId,
       p_team_id: teamId,
-      p_points: points,
-      p_is_correct: isCorrect,
-      p_participant_id: participantId || null,
+      p_problem_id: resolvedProblemId,
+      p_answer: resolvedAnswer,
+      p_submission_id: resolvedSubmissionId,
     });
 
     if (error || !data || !data.success) {
-      throw new Error(data?.error || 'Score submission rejected by server.');
+      throw new Error(data?.error || error?.message || 'Score submission rejected by server.');
     }
 
-    const updated = await getAuthoritativeSession(sessionId);
+    const updated = await getAuthoritativeSession(resolvedSessionId);
     if (updated) {
       broadcastSessionUpdate(updated);
       return updated;
@@ -423,6 +454,7 @@ export const submitTeamAnswer = async (
   }
 
   if (isDevFallback) {
+    const isCorrect = isPayload ? true : Boolean(isCorrectOrPayload);
     const current = getActiveSession();
     if (!current) throw new Error('No active session.');
 
