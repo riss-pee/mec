@@ -201,4 +201,30 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     // Without a verified session, admin overview metrics must not render
     await expect(page.locator('text=System Overview Metrics')).not.toBeVisible();
   });
+
+  test('SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately', async ({ page }) => {
+    await page.goto('/');
+
+    const evalRes = await page.evaluate(async () => {
+      const mod = await import('../src/features/classroom/services/classroomService.ts');
+      const sess = await mod.createLiveSession({
+        title: 'Answer Check Test',
+        moduleId: 'fraction-zirna',
+        moduleName: 'Fractions',
+        hostId: 'teacher-1',
+        hostName: 'Teacher',
+        mode: 'team-battle',
+        difficulty: 'standard',
+        durationMinutes: 15,
+      });
+      await mod.submitTeamAnswer('alpha', { problemId: 'fraction-team-1', answer: '99:99', sessionId: sess.id });
+      const afterWrong = mod.getActiveSession()?.teams.alpha.score ?? -1;
+      await mod.submitTeamAnswer('alpha', { problemId: 'fraction-team-1', answer: '4:1', sessionId: sess.id });
+      const afterRight = mod.getActiveSession()?.teams.alpha.score ?? -1;
+      return { afterWrong, afterRight };
+    });
+
+    expect(evalRes.afterWrong).toBe(0);
+    expect(evalRes.afterRight).toBe(100);
+  });
 });

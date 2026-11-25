@@ -7,8 +7,20 @@ const BROADCAST_CHANNEL_NAME = 'zirna_classroom_sync_channel';
 // Strict 3-state environment detection
 export const isDevFallback = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
 
-// Session-specific active Realtime channel reference
+// Session-specific active Realtime channel reference and active session/team tracking
 let activeRealtimeChannel: any = null;
+let activeCloudSessionId: string | null = null;
+let activeCloudTeamId: TeamId | null = null;
+
+const DEV_PROBLEM_ANSWERS: Record<string, { answer: string; points: number }> = {
+  'fraction-team-1': { answer: '4:1', points: 100 },
+  'grid-collab-1': { answer: '75', points: 100 },
+  'symmetry-team-1': { answer: '1,3,4,6,11', points: 100 },
+  'optics-pred-1': { answer: '30', points: 100 },
+  'abacus-relay-1': { answer: '623', points: 100 },
+  'coord-def-1': { answer: '-4,6', points: 100 },
+  'numline-race-1': { answer: '1', points: 100 },
+};
 
 // Local browser fallback strictly for multi-tab dev testing
 let broadcastChannel: BroadcastChannel | null = null;
@@ -280,6 +292,8 @@ export const createLiveSession = async (params: {
     }
 
     // Subscribe host to session channel
+    activeCloudSessionId = loaded.id;
+    activeCloudTeamId = 'alpha';
     subscribeToClassroomEvents(loaded.id, () => {});
     return loaded;
   }
@@ -354,7 +368,6 @@ export const joinSessionWithCode = async (
       p_code: normalized,
       p_display_name: participant.displayName,
       p_avatar: participant.avatar,
-      p_preferred_team: participant.teamId || null,
     });
 
     if (error || !data || !data.success) {
@@ -365,6 +378,9 @@ export const joinSessionWithCode = async (
     if (!session) {
       throw new Error('Joined session but failed to retrieve live arena state.');
     }
+
+    activeCloudSessionId = session.id;
+    activeCloudTeamId = (data.participant?.teamId as TeamId) || null;
 
     // Subscribe to session channel
     subscribeToClassroomEvents(session.id, () => {});
@@ -414,19 +430,15 @@ export const joinSessionWithCode = async (
  */
 export const submitTeamAnswer = async (
   teamId: TeamId,
-  isCorrectOrPayload:
-    | boolean
-    | { problemId: string; answer: string; submissionId?: string; sessionId?: string },
-  points = 100,
-  participantId?: string,
-  sessionId?: string
+  payload: { problemId: string; answer: string; submissionId?: string; sessionId?: string },
+  participantId?: string
 ): Promise<ClassroomSession> => {
-  const isPayload = typeof isCorrectOrPayload === 'object' && isCorrectOrPayload !== null;
-  const resolvedSessionId = isPayload ? isCorrectOrPayload.sessionId || sessionId : sessionId;
-  const resolvedProblemId = isPayload ? isCorrectOrPayload.problemId : '';
-  const resolvedAnswer = isPayload ? isCorrectOrPayload.answer : '';
+  const resolvedSessionId = payload.sessionId || activeCloudSessionId || undefined;
+  const resolvedTeamId = (isSupabaseConfigured && activeCloudTeamId) ? activeCloudTeamId : teamId;
+  const resolvedProblemId = payload.problemId;
+  const resolvedAnswer = payload.answer;
   const resolvedSubmissionId =
-    (isPayload && isCorrectOrPayload.submissionId) ||
+    payload.submissionId ||
     (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sub_${Date.now()}`);
 
   if (isSupabaseConfigured && supabase) {
@@ -436,7 +448,7 @@ export const submitTeamAnswer = async (
 
     const { data, error } = await supabase.rpc('submit_classroom_score', {
       p_session_id: resolvedSessionId,
-      p_team_id: teamId,
+      p_team_id: resolvedTeamId,
       p_problem_id: resolvedProblemId,
       p_answer: resolvedAnswer,
       p_submission_id: resolvedSubmissionId,
@@ -454,7 +466,12 @@ export const submitTeamAnswer = async (
   }
 
   if (isDevFallback) {
-    const isCorrect = isPayload ? true : Boolean(isCorrectOrPayload);
+    const spec = DEV_PROBLEM_ANSWERS[resolvedProblemId];
+    const isCorrect = spec
+      ? resolvedAnswer.trim().toLowerCase() === spec.answer.trim().toLowerCase()
+      : false;
+    const points = isCorrect && spec ? spec.points : 0;
+
     const current = getActiveSession();
     if (!current) throw new Error('No active session.');
 

@@ -1,5 +1,6 @@
 // Supabase Edge Function: student-auth
-// Exchanges verified student username + PIN for a real short-lived Supabase Auth JWT session.
+// Issues a database-backed student_sessions ledger token AND exchanges verified student
+// credentials for a short-lived Supabase Auth JWT session.
 // Service-role credentials remain strictly server-side inside Deno environment variables.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -38,13 +39,13 @@ Deno.serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // 1. Verify student credentials, role='student', status='active', and brute-force lockout in PostgreSQL
-    const { data: authResult, error: rpcError } = await adminClient.rpc('authenticate_student', {
+    // 1. Verify student credentials AND issue authoritative student_sessions ledger entry
+    const { data: authResult, error: rpcError } = await adminClient.rpc('issue_student_session', {
       p_username: String(username).trim().toLowerCase(),
       p_pin: String(pin).trim(),
     });
 
-    if (rpcError || !authResult?.success || !authResult?.profile) {
+    if (rpcError || !authResult?.success || !authResult?.profile || !authResult?.sessionToken) {
       return new Response(
         JSON.stringify({
           success: false,
@@ -57,7 +58,7 @@ Deno.serve(async (req: Request) => {
     const profile = authResult.profile;
     const studentEmail = profile.email || `${profile.username}@student.zirnastem.internal`;
 
-    // 2. Ensure auth.users identity exists and is active (not banned)
+    // 2. Ensure auth.users identity exists and is unbanned
     const { data: existingUser } = await adminClient.auth.admin.getUserById(profile.id);
     if (!existingUser?.user) {
       await adminClient.auth.admin.createUser({
@@ -82,6 +83,7 @@ Deno.serve(async (req: Request) => {
     });
 
     if (linkError || !linkData?.properties?.hashed_token) {
+      await adminClient.rpc('revoke_student_session', { p_token: authResult.sessionToken });
       return new Response(
         JSON.stringify({ success: false, error: 'Failed to establish verified student session.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -98,6 +100,7 @@ Deno.serve(async (req: Request) => {
     });
 
     if (otpError || !sessionData?.session) {
+      await adminClient.rpc('revoke_student_session', { p_token: authResult.sessionToken });
       return new Response(
         JSON.stringify({ success: false, error: 'Failed to issue signed session token.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -107,6 +110,8 @@ Deno.serve(async (req: Request) => {
     return new Response(
       JSON.stringify({
         success: true,
+        studentSessionToken: authResult.sessionToken,
+        studentSessionExpiresAt: authResult.expiresAt,
         session: {
           access_token: sessionData.session.access_token,
           refresh_token: sessionData.session.refresh_token,

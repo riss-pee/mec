@@ -8,21 +8,32 @@ export const NumberLineRaceChallenge: React.FC = () => {
   const [currentPosition, setCurrentPosition] = useState(1);
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleFinishRace = () => {
-    submitTeamAnswer('alpha', true, 150);
+  const handleFinishRace = async () => {
+    const isCorrect = currentPosition === 1;
+    const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `numline_${Date.now()}`;
 
-    recordCompletedActivity({
-      moduleId: 'number-line-cruiser',
-      moduleTitle: 'Number Line Cruiser',
-      activityName: 'Signed Integer Team Race: -3 + 8 - 4 = +1',
-      score: 100,
-      maxScore: 100,
-      pointsEarned: 150,
-      category: 'classroom',
-    });
+    try {
+      await submitTeamAnswer('alpha', {
+        problemId: 'numline-race-1',
+        answer: `${currentPosition}`,
+        submissionId,
+      });
 
-    setIsSubmitted(true);
-    toast.success('Team Alpha Cruiser reached the milestone! +150 XP');
+      recordCompletedActivity({
+        moduleId: 'number-line-cruiser',
+        moduleTitle: 'Number Line Cruiser',
+        activityName: 'Signed Integer Team Race: -3 + 8 - 4 = +1',
+        score: isCorrect ? 100 : 60,
+        maxScore: 100,
+        pointsEarned: isCorrect ? 100 : 0,
+        category: 'classroom',
+      });
+
+      setIsSubmitted(true);
+      toast.success(isCorrect ? 'Team Cruiser verified! +100 XP' : 'Cruiser submission recorded.');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to submit Number Line Race.');
+    }
   };
 
   return (

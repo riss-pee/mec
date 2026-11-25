@@ -65,9 +65,14 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
         avatar: user?.avatar || '🚀',
         teamId: selectedTeam,
       });
+      const assignedPart = updated.participants.find(
+        (p) => p.displayName === (nickname.trim() || user?.displayName || 'Student')
+      );
+      const assignedTeam = assignedPart?.teamId || selectedTeam;
+      setSelectedTeam(assignedTeam);
       setSession(updated);
       setIsJoined(true);
-      toast.success(`Joined Session: ${updated.title} on Team ${selectedTeam.toUpperCase()}!`);
+      toast.success(`Joined Session: ${updated.title} on Team ${assignedTeam.toUpperCase()}!`);
     } catch (err: any) {
       toast.error(err.message || 'Unable to join session.');
     }

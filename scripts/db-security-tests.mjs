@@ -206,11 +206,16 @@ async function main() {
       ('${IDS.classroomA}', '${IDS.teacherActive}', 'Class 6B', 'Grade 6');
   `);
 
-  // Provision studentA and studentB via active teacher
+  // Provision studentA and studentB via active teacher, then issue active student_sessions
   await asRole(db, 'authenticated', IDS.teacherActive, async () => {
     await db.exec(`SELECT public.provision_student_credential('${IDS.studentA}', 'student.a', '123456');`);
     await db.exec(`SELECT public.provision_student_credential('${IDS.studentB}', 'student.b', '654321');`);
     await db.exec(`SELECT public.provision_student_credential('${IDS.studentSuspended}', 'student.susp', '111111');`);
+  });
+
+  await asRole(db, 'anon', null, async () => {
+    await db.exec(`SELECT public.issue_student_session('student.a', '123456');`);
+    await db.exec(`SELECT public.issue_student_session('student.b', '654321');`);
   });
 
   // Create two active sessions: Session 1 (studentA on alpha, studentB on beta) and Session 2 (unrelated teacher)
@@ -228,12 +233,16 @@ async function main() {
     return s;
   });
 
-  await asRole(db, 'authenticated', IDS.studentA, async () => {
-    await db.exec(`SELECT public.join_classroom_session('${sess1Res.code}', 'Student A', '🚀', 'alpha');`);
+  const joinA = await asRole(db, 'authenticated', IDS.studentA, async () => {
+    const r = await db.query(`SELECT public.join_classroom_session('${sess1Res.code}', 'Student A', '🚀', 'alpha') AS res;`);
+    return r.rows[0].res;
   });
-  await asRole(db, 'authenticated', IDS.studentB, async () => {
-    await db.exec(`SELECT public.join_classroom_session('${sess1Res.code}', 'Student B', '🦊', 'beta');`);
+  const joinB = await asRole(db, 'authenticated', IDS.studentB, async () => {
+    const r = await db.query(`SELECT public.join_classroom_session('${sess1Res.code}', 'Student B', '🦊', 'alpha') AS res;`);
+    return r.rows[0].res;
   });
+  const teamA = joinA.participant.teamId; // Server-balanced (beta, since host is on alpha)
+  const teamB = joinB.participant.teamId; // Server-balanced (gamma)
 
   console.log('\nExecuting 15+ Security Verification Tests...\n');
 
@@ -248,10 +257,10 @@ async function main() {
     );
   });
 
-  // Test 2: A student cannot award points to another team
+  // Test 2: A student cannot award points to another team (studentA is balanced-assigned to teamA, cannot submit for teamB)
   await runTest('TEST-02', 'Student cannot award points to another team', async () => {
     const r = await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', 'beta', 'fraction-team-1', '4:1', 'sub-cross-team');`)
+      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-cross-team');`)
     );
     assert(r.rows[0].submit_classroom_score.success === false, 'Expected cross-team score submission to fail');
     assert(/another team/i.test(r.rows[0].submit_classroom_score.error), 'Expected team mismatch error');
@@ -276,13 +285,13 @@ async function main() {
   // Test 5: Repeated submissions cannot duplicate points
   await runTest('TEST-05', 'Repeated submissions cannot duplicate points (idempotency)', async () => {
     const first = await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', 'alpha', 'fraction-team-1', '4:1', 'sub-dup-001');`)
+      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'fraction-team-1', '4:1', 'sub-dup-001');`)
     );
     assert(first.rows[0].submit_classroom_score.success === true, 'First valid submission should succeed');
     assert(first.rows[0].submit_classroom_score.pointsAwarded === 100, 'Expected server-determined 100 points');
 
     const second = await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', 'alpha', 'fraction-team-1', '4:1', 'sub-dup-001');`)
+      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'fraction-team-1', '4:1', 'sub-dup-001');`)
     );
     assert(second.rows[0].submit_classroom_score.success === false, 'Duplicate submission_id must be rejected');
     assert(/Duplicate/i.test(second.rows[0].submit_classroom_score.error), 'Expected duplicate error message');
@@ -385,9 +394,12 @@ async function main() {
     const suspCheck = await db.query(`SELECT public.verify_student_session('${token2}') AS res;`);
     assert(suspCheck.rows[0].res.valid === false, 'Suspended student session must be invalidated');
 
-    // Restore studentA to active for remaining tests
+    // Restore studentA to active and re-issue student session for remaining tests
     await asRole(db, 'authenticated', IDS.admin, () =>
       db.query(`SELECT public.admin_update_user_status('${IDS.studentA}', 'active', 'Restore');`)
+    );
+    await asRole(db, 'anon', null, () =>
+      db.query(`SELECT public.issue_student_session('student.a', '123456');`)
     );
   });
 
@@ -449,13 +461,166 @@ async function main() {
 
   // Bonus Test 16: Wrong answer awards 0 points (server-side answer check)
   await runTest('TEST-16', 'Incorrect answer awards 0 points regardless of client expectations', async () => {
-    // Wait >1s or use studentB to avoid 1s cooldown from studentA
     const wrong = await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', 'beta', 'fraction-team-1', '99:99', 'sub-wrong-1');`)
+      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '99:99', 'sub-wrong-1');`)
     );
     assert(wrong.rows[0].submit_classroom_score.success === true, 'Wrong answer submission records attempt');
     assert(wrong.rows[0].submit_classroom_score.isCorrect === false, 'Server must mark wrong answer incorrect');
     assert(wrong.rows[0].submit_classroom_score.pointsAwarded === 0, 'Wrong answer must award 0 points');
+  });
+
+  // Test 17: Suspended student cannot submit a score using an existing JWT
+  await runTest('TEST-17', 'Suspended student cannot submit score using existing JWT', async () => {
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_update_user_status('${IDS.studentA}', 'suspended', 'Suspend during active session');`)
+    );
+    const res = await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'optics-pred-1', '30', 'sub-susp-jwt');`)
+    );
+    assert(res.rows[0].submit_classroom_score.success === false, 'Suspended student JWT must be rejected');
+    assert(/active student|expired or revoked/i.test(res.rows[0].submit_classroom_score.error), 'Expected active status/session rejection');
+
+    // Restore studentA
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_update_user_status('${IDS.studentA}', 'active', 'Restore after test');`)
+    );
+    await asRole(db, 'anon', null, () => db.query(`SELECT public.issue_student_session('student.a', '123456');`));
+  });
+
+  // Test 18: PIN reset invalidates existing student sessions & logout invalidates session
+  await runTest('TEST-18', 'PIN reset and logout invalidate existing student sessions', async () => {
+    const issued = await asRole(db, 'anon', null, () =>
+      db.query(`SELECT public.issue_student_session('student.a', '123456') AS res;`)
+    );
+    const tok = issued.rows[0].res.sessionToken;
+    await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.reset_student_pin('${IDS.studentA}', '246810');`)
+    );
+    const afterReset = await db.query(`SELECT public.verify_student_session('${tok}') AS res;`);
+    assert(afterReset.rows[0].res.valid === false, 'Session must be invalidated after PIN reset');
+
+    // Re-login with new PIN and test revoke_all_my_student_sessions (logout)
+    const issuedNew = await asRole(db, 'anon', null, () =>
+      db.query(`SELECT public.issue_student_session('student.a', '246810') AS res;`)
+    );
+    assert(issuedNew.rows[0].res.success === true, 'New PIN must work after reset');
+    await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.revoke_all_my_student_sessions();`)
+    );
+    const afterLogout = await db.query(`SELECT public.has_active_student_session('${IDS.studentA}') AS ok;`);
+    assert(afterLogout.rows[0].ok === false, 'Logout must revoke all active student sessions');
+
+    // Restore fresh session for studentA
+    await asRole(db, 'anon', null, () => db.query(`SELECT public.issue_student_session('student.a', '246810');`));
+  });
+
+  // Test 19: Non-student identity mismatch rejected on student-only classroom RPCs
+  await runTest('TEST-19', 'Student identity mismatch (teacher JWT) rejected on student-only RPCs', async () => {
+    const joinRes = await asRole(db, 'authenticated', IDS.teacherUnrelated, () =>
+      db.query(`SELECT public.join_classroom_session('${sess1Res.code}', 'Teacher Spoof', '🦉');`)
+    );
+    assert(joinRes.rows[0].join_classroom_session.success === false, 'Teacher must be rejected from student join_classroom_session');
+
+    const scoreRes = await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', 'alpha', 'fraction-team-1', '4:1', 'sub-teach-mismatch');`)
+    );
+    assert(scoreRes.rows[0].submit_classroom_score.success === false, 'Teacher must be rejected from student submit_classroom_score');
+  });
+
+  // Test 20: Account deletion failure recovery and idempotent retry
+  await runTest('TEST-20', 'Account deletion failure recovery and idempotent retry without duplicate audits', async () => {
+    // 1. Begin deletion on studentLegacy
+    const step1 = await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_begin_user_deletion('${IDS.studentLegacy}', 'Test deletion') AS res;`)
+    );
+    assert(step1.rows[0].res.status === 'ready', 'Deletion job should start in ready state');
+
+    // 2. Simulate Auth deletion failure
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_record_deletion_failure('${IDS.studentLegacy}', 'Simulated Auth 502');`)
+    );
+    const jobRow = await db.query(`SELECT status, last_error FROM public.account_deletion_jobs WHERE target_user_id = '${IDS.studentLegacy}';`);
+    assert(jobRow.rows[0].status === 'failed_auth_delete', 'Job should record failed_auth_delete');
+
+    // 3. Retry begin_user_deletion -> retry_ready, profile still exists (suspended)
+    const retryStep = await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_begin_user_deletion('${IDS.studentLegacy}', 'Retry deletion') AS res;`)
+    );
+    assert(retryStep.rows[0].res.status === 'retry_ready', 'Retry should return retry_ready');
+    assert(retryStep.rows[0].res.attempts === 2, 'Attempts counter should increment');
+
+    // 4. Finalize deletion + idempotent second call
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_finalize_user_deletion('${IDS.studentLegacy}', 'Finalized');`)
+    );
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_finalize_user_deletion('${IDS.studentLegacy}', 'Duplicate finalize');`)
+    );
+    const audits = await db.query(`SELECT COUNT(*)::int AS cnt FROM public.admin_audit_logs WHERE action = 'USER_DELETED_PERMANENTLY' AND target_resource LIKE '%${IDS.studentLegacy}%';`);
+    assert(audits.rows[0].cnt === 1, 'Idempotent retry must emit exactly 1 USER_DELETED_PERMANENTLY audit record');
+  });
+
+  // Test 21: Spoofed and missing IP headers handled safely without shared global DoS bucket
+  await runTest('TEST-21', 'Spoofed/missing IP headers do not create a shared global DoS bucket', async () => {
+    const clean = await db.query(`SELECT public.extract_trusted_client_ip() AS ip;`);
+    assert(clean.rows[0].ip === null, 'Missing headers should yield NULL IP');
+
+    await db.exec('BEGIN');
+    await db.exec(`SELECT set_config('request.headers', '{"x-forwarded-for":"<script>alert(1)</script>"}', true);`);
+    const spoofed = await db.query(`SELECT public.extract_trusted_client_ip() AS ip;`);
+    await db.exec('COMMIT');
+    assert(spoofed.rows[0].ip === null, 'Malformed/spoofed x-forwarded-for must be rejected as NULL');
+
+    // Even if student.unknown fails 30 times without IP headers, student.b is NOT blocked
+    for (let i = 0; i < 31; i++) {
+      await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('student.unknown', '000000');`));
+    }
+    const legit = await asRole(db, 'anon', null, () => db.query(`SELECT public.authenticate_student('student.b', '654321') AS res;`));
+    assert(legit.rows[0].res.success === true, 'Other students must not be blocked when IP headers are missing');
+  });
+
+  // Test 22: Direct audit-log INSERT attempt rejected
+  await runTest('TEST-22', 'Direct INSERT into admin_audit_logs is rejected', async () => {
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`INSERT INTO public.admin_audit_logs (admin_email, admin_name, action, target_resource, details) VALUES ('x@y.com', 'X', 'FAKE', 'T', 'D');`)
+      ),
+      /permission denied/i,
+      'Direct INSERT on admin_audit_logs must be denied'
+    );
+  });
+
+  // Test 23: Team-selection manipulation prevented (balanced assignment & no team hopping)
+  await runTest('TEST-23', 'Client team-selection manipulation prevented on join and re-join', async () => {
+    assert(teamA !== 'alpha', 'Initial join ignored client preferred team alpha in favor of balanced assignment');
+    assert(teamA !== teamB, 'Balanced assignment placed Student A and Student B on distinct teams');
+    const rejoin = await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sess1Res.code}', 'Student A', '🚀', 'delta') AS res;`)
+    );
+    assert(rejoin.rows[0].res.participant.teamId === teamA, 'Repeated join must not allow team switching');
+  });
+
+  // Test 24: All 7 multiplayer problem payloads validated by submit_classroom_score
+  await runTest('TEST-24', 'All 7 multiplayer problem payloads validated server-side', async () => {
+    const payloads = [
+      ['fraction-team-1', '4:1'],
+      ['grid-collab-1', '75'],
+      ['symmetry-team-1', '1,3,4,6,11'],
+      ['optics-pred-1', '30'],
+      ['abacus-relay-1', '623'],
+      ['coord-def-1', '-4,6'],
+      ['numline-race-1', '1'],
+    ];
+    for (let i = 0; i < payloads.length; i++) {
+      const [probId, ans] = payloads[i];
+      // Clear 1s rate-limit timestamp in isolated test DB between rapid sequential assertions
+      await db.exec(`UPDATE public.classroom_score_submissions SET created_at = created_at - INTERVAL '5 seconds' WHERE user_id = '${IDS.studentA}';`);
+      const res = await asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', '${probId}', '${ans}', 'sub-m7-${i}') AS res;`)
+      );
+      assert(res.rows[0].res.success === true && res.rows[0].res.isCorrect === true && res.rows[0].res.pointsAwarded === 100,
+        `Problem ${probId} with answer ${ans} should award 100 points`);
+    }
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

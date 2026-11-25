@@ -255,6 +255,18 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
         throw new Error('This account has been suspended by an administrator.');
       }
 
+      // Priority 2: For students, verify non-revoked & non-expired student_sessions entry
+      if (profile.role === 'student') {
+        const { data: hasActiveSession, error: sessCheckErr } = await supabase.rpc(
+          'has_active_student_session',
+          { p_student_id: user.id }
+        );
+        if (sessCheckErr || !hasActiveSession) {
+          await signOutUser();
+          return null;
+        }
+      }
+
       const loadedProfile: UserProfile = {
         id: profile.id,
         email: user.email || '',
@@ -338,6 +350,10 @@ export const studentLoginWithUsername = async (
 
     if (sessionErr) {
       throw new Error(`Failed to establish verified student session: ${sessionErr.message}`);
+    }
+
+    if (data.studentSessionToken && typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem('zirna_student_session_token', data.studentSessionToken);
     }
 
     const rawProfile = data.profile;
@@ -940,10 +956,25 @@ export const updateStoredProfile = (data: Partial<UserProfile>): UserProfile | n
 export const signOutUser = async (): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
     try {
+      // Revoke server-side student_sessions ledger entries before tearing down Supabase Auth JWT
+      await supabase.rpc('revoke_all_my_student_sessions');
+      const token = typeof sessionStorage !== 'undefined'
+        ? sessionStorage.getItem('zirna_student_session_token')
+        : null;
+      if (token) {
+        await supabase.rpc('revoke_student_session', { p_token: token });
+      }
+    } catch {
+      // Best-effort revocation; proceed to signOut
+    }
+    try {
       await supabase.auth.signOut();
     } catch {
       // Ignore network teardown errors on logout
     }
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.removeItem('zirna_student_session_token');
   }
   localStorage.removeItem(LOCAL_STORAGE_USER_KEY);
 };

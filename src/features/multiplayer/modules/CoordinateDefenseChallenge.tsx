@@ -9,21 +9,32 @@ export const CoordinateDefenseChallenge: React.FC = () => {
   const [targetY, setTargetY] = useState(6);
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleFireDefense = () => {
-    submitTeamAnswer('alpha', true, 150);
+  const handleFireDefense = async () => {
+    const isCorrect = targetX === -4 && targetY === 6;
+    const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `coord_${Date.now()}`;
 
-    recordCompletedActivity({
-      moduleId: 'coordinate-defense',
-      moduleTitle: 'Coordinate Cannon Defense',
-      activityName: 'Quadrant II Artillery Defense Target (-4, +6)',
-      score: 100,
-      maxScore: 100,
-      pointsEarned: 150,
-      category: 'classroom',
-    });
+    try {
+      await submitTeamAnswer('alpha', {
+        problemId: 'coord-def-1',
+        answer: `${targetX},${targetY}`,
+        submissionId,
+      });
 
-    setIsSubmitted(true);
-    toast.success('Coordinate target locked & neutralized! Team Alpha +150 XP');
+      recordCompletedActivity({
+        moduleId: 'coordinate-defense',
+        moduleTitle: 'Coordinate Cannon Defense',
+        activityName: 'Quadrant II Artillery Defense Target (-4, +6)',
+        score: isCorrect ? 100 : 60,
+        maxScore: 100,
+        pointsEarned: isCorrect ? 100 : 0,
+        category: 'classroom',
+      });
+
+      setIsSubmitted(true);
+      toast.success(isCorrect ? 'Coordinate target verified! +100 XP' : 'Coordinate submission recorded.');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to submit coordinates.');
+    }
   };
 
   return (

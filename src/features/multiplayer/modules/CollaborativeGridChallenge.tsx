@@ -23,21 +23,30 @@ export const CollaborativeGridChallenge: React.FC = () => {
   const currentPct = Math.round((shadedCells.length / TOTAL_CELLS) * 100);
   const isTargetReached = shadedCells.length === TARGET_CELLS;
 
-  const handleSubmit = () => {
-    submitTeamAnswer('alpha', isTargetReached, 150);
+  const handleSubmit = async () => {
+    const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `grid_${Date.now()}`;
+    try {
+      await submitTeamAnswer('alpha', {
+        problemId: 'grid-collab-1',
+        answer: `${currentPct}`,
+        submissionId,
+      });
 
-    recordCompletedActivity({
-      moduleId: 'fraction-grid',
-      moduleTitle: 'Fraction Grid Game MIZO',
-      activityName: 'Collaborative Grid Challenge: 75% Target',
-      score: isTargetReached ? 100 : 70,
-      maxScore: 100,
-      pointsEarned: isTargetReached ? 150 : 50,
-      category: 'classroom',
-    });
+      recordCompletedActivity({
+        moduleId: 'fraction-grid',
+        moduleTitle: 'Fraction Grid Game MIZO',
+        activityName: 'Collaborative Grid Challenge: 75% Target',
+        score: isTargetReached ? 100 : 70,
+        maxScore: 100,
+        pointsEarned: isTargetReached ? 100 : 0,
+        category: 'classroom',
+      });
 
-    setIsSubmitted(true);
-    toast.success('Team Alpha grid submitted! +150 XP');
+      setIsSubmitted(true);
+      toast.success(isTargetReached ? 'Team grid verified! +100 XP' : 'Grid submission recorded.');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to submit grid.');
+    }
   };
 
   return (

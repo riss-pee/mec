@@ -11,21 +11,33 @@ export const AbacusRelayChallenge: React.FC = () => {
   const [userHundred, setUserHundred] = useState(6);
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleCompleteRelay = () => {
-    submitTeamAnswer('alpha', true, 150);
+  const handleCompleteRelay = async () => {
+    const total = userHundred * 100 + userTen * 10 + userUnit;
+    const isCorrect = total === 623;
+    const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `abacus_${Date.now()}`;
 
-    recordCompletedActivity({
-      moduleId: 'abacus-math',
-      moduleTitle: 'Interactive Abacus Studio',
-      activityName: 'Abacus Relay: 348 + 275 = 623',
-      score: 100,
-      maxScore: 100,
-      pointsEarned: 150,
-      category: 'classroom',
-    });
+    try {
+      await submitTeamAnswer('alpha', {
+        problemId: 'abacus-relay-1',
+        answer: `${total}`,
+        submissionId,
+      });
 
-    setIsSubmitted(true);
-    toast.success('Abacus Relay completed! Team Alpha awarded +150 XP');
+      recordCompletedActivity({
+        moduleId: 'abacus-math',
+        moduleTitle: 'Interactive Abacus Studio',
+        activityName: 'Abacus Relay: 348 + 275 = 623',
+        score: isCorrect ? 100 : 60,
+        maxScore: 100,
+        pointsEarned: isCorrect ? 100 : 0,
+        category: 'classroom',
+      });
+
+      setIsSubmitted(true);
+      toast.success(isCorrect ? 'Abacus Relay verified! +100 XP' : 'Abacus Relay submission recorded.');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to submit Abacus Relay.');
+    }
   };
 
   return (

@@ -9,22 +9,32 @@ export const OpticsPredictionChallenge: React.FC = () => {
   const [scientificReasoning, setScientificReasoning] = useState('By 1/f = 1/v - 1/u, when object is at 2f (30cm), real image forms at 2f (30cm).');
   const [isRevealed, setIsRevealed] = useState(false);
 
-  const handleRevealSimulation = () => {
+  const handleRevealSimulation = async () => {
     const isCorrect = prediction === '30';
-    submitTeamAnswer('alpha', isCorrect, 180);
+    const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `optics_${Date.now()}`;
 
-    recordCompletedActivity({
-      moduleId: 'optics-lab',
-      moduleTitle: 'Ray Tracing Optics Lab',
-      activityName: 'Scientific Ray Prediction: Lens Formula 1/f = 1/v - 1/u',
-      score: isCorrect ? 100 : 70,
-      maxScore: 100,
-      pointsEarned: isCorrect ? 180 : 60,
-      category: 'physics',
-    });
+    try {
+      await submitTeamAnswer('alpha', {
+        problemId: 'optics-pred-1',
+        answer: prediction,
+        submissionId,
+      });
 
-    setIsRevealed(true);
-    toast.success('Simulation verified! Scientific reasoning points awarded to Team Alpha.');
+      recordCompletedActivity({
+        moduleId: 'optics-lab',
+        moduleTitle: 'Ray Tracing Optics Lab',
+        activityName: 'Scientific Ray Prediction: Lens Formula 1/f = 1/v - 1/u',
+        score: isCorrect ? 100 : 70,
+        maxScore: 100,
+        pointsEarned: isCorrect ? 100 : 0,
+        category: 'physics',
+      });
+
+      setIsRevealed(true);
+      toast.success(isCorrect ? 'Simulation verified! Scientific reasoning points awarded.' : 'Prediction recorded.');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to submit optics prediction.');
+    }
   };
 
   return (

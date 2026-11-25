@@ -1,5 +1,7 @@
 // Supabase Edge Function: admin-delete-user
-// Atomically deletes both application profile/credentials AND Supabase auth.users record.
+// Recoverable, idempotent 2-phase account deletion workflow across Supabase Auth and PostgreSQL.
+// Note: Supabase Auth and PostgreSQL are separate subsystems; this state-machine workflow
+// guarantees safe retry and audit integrity without claiming cross-system XA atomicity.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -34,33 +36,66 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 1. Execute atomic DB deletion + audit log under caller's verified JWT
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    const { data: dbDeleted, error: dbError } = await userClient.rpc('admin_delete_user_account', {
+    // Step 1: Begin/Retry Deletion Job (verifies admin/super-admin, suspends profile, revokes sessions)
+    const { data: jobState, error: beginError } = await userClient.rpc('admin_begin_user_deletion', {
       p_user_id: userId,
       p_reason: reason || 'Account permanently deleted by administrator.',
     });
 
-    if (dbError || !dbDeleted) {
+    if (beginError || !jobState) {
       return new Response(
-        JSON.stringify({ success: false, error: dbError?.message || 'Permission denied.' }),
+        JSON.stringify({ success: false, error: beginError?.message || 'Permission denied.' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    // 2. Delete auth.users record using server-side service role
+    if (jobState.status === 'already_completed') {
+      return new Response(
+        JSON.stringify({ success: true, alreadyCompleted: true }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Step 2: Delete auth.users record FIRST while application profile remains suspended & tracked
     const adminClient = createClient(supabaseUrl, supabaseServiceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
     const { error: authDeleteErr } = await adminClient.auth.admin.deleteUser(userId);
     if (authDeleteErr && !authDeleteErr.message.toLowerCase().includes('not found')) {
+      await userClient.rpc('admin_record_deletion_failure', {
+        p_user_id: userId,
+        p_error: authDeleteErr.message,
+      });
+
       return new Response(
-        JSON.stringify({ success: false, error: `Profile removed, auth record cleanup failed: ${authDeleteErr.message}` }),
+        JSON.stringify({
+          success: false,
+          recoverable: true,
+          error: `Auth deletion failed (account remains suspended and retryable): ${authDeleteErr.message}`,
+        }),
+        { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Step 3: Finalize PostgreSQL deletion & audit event atomically (idempotent on retry)
+    const { data: finalized, error: finalizeErr } = await userClient.rpc('admin_finalize_user_deletion', {
+      p_user_id: userId,
+      p_reason: reason || 'Account permanently deleted by administrator.',
+    });
+
+    if (finalizeErr || !finalized) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          recoverable: true,
+          error: `Auth user deleted, but profile finalization failed (safe to retry): ${finalizeErr?.message || 'DB error'}`,
+        }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -71,7 +106,7 @@ Deno.serve(async (req: Request) => {
     );
   } catch {
     return new Response(
-      JSON.stringify({ success: false, error: 'Account deletion failed.' }),
+      JSON.stringify({ success: false, error: 'Account deletion workflow failed.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

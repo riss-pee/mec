@@ -15,23 +15,32 @@ export const FractionTeamChallenge: React.FC<FractionTeamChallengeProps> = ({ on
   const [explanation, setExplanation] = useState('1 out of 4 equal slices = 1/4 (25%) per student');
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const isCorrect = slices === 4 && selectedSlices === 1;
-    submitTeamAnswer('alpha', isCorrect, 150);
+    const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `frac_${Date.now()}`;
+    try {
+      await submitTeamAnswer('alpha', {
+        problemId: 'fraction-team-1',
+        answer: `${slices}:${selectedSlices}`,
+        submissionId,
+      });
 
-    recordCompletedActivity({
-      moduleId: 'fraction-zirna',
-      moduleTitle: 'Fraction Zirna Playground',
-      activityName: 'Classroom Pizza Relay: 1/4 Equal Division',
-      score: isCorrect ? 100 : 70,
-      maxScore: 100,
-      pointsEarned: isCorrect ? 150 : 50,
-      category: 'classroom',
-    });
+      recordCompletedActivity({
+        moduleId: 'fraction-zirna',
+        moduleTitle: 'Fraction Zirna Playground',
+        activityName: 'Classroom Pizza Relay: 1/4 Equal Division',
+        score: isCorrect ? 100 : 70,
+        maxScore: 100,
+        pointsEarned: isCorrect ? 100 : 0,
+        category: 'classroom',
+      });
 
-    setIsSubmitted(true);
-    toast.success('Team Alpha solution submitted! +150 Points awarded to classroom scoreboard.');
+      setIsSubmitted(true);
+      toast.success(isCorrect ? 'Team solution verified! Points awarded to classroom scoreboard.' : 'Solution recorded.');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to submit solution.');
+    }
   };
 
   return (
