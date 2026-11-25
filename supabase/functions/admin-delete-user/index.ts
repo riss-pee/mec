@@ -1,7 +1,6 @@
 // Supabase Edge Function: admin-delete-user
 // Recoverable, idempotent 2-phase account deletion workflow across Supabase Auth and PostgreSQL.
-// Note: Supabase Auth and PostgreSQL are separate subsystems; this state-machine workflow
-// guarantees safe retry and audit integrity without claiming cross-system XA atomicity.
+// Finalization RPCs are restricted strictly to service_role and verify auth.users absence.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -41,13 +40,25 @@ Deno.serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // Step 1: Begin/Retry Deletion Job (verifies admin/super-admin, suspends profile, revokes sessions)
+    const { data: { user: callerUser }, error: callerErr } = await userClient.auth.getUser();
+    if (callerErr || !callerUser) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Unauthorized caller.' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const adminClient = createClient(supabaseUrl, supabaseServiceKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    // Step 1: Begin/Retry Deletion Job under caller's verified JWT
     const { data: jobState, error: beginError } = await userClient.rpc('admin_begin_user_deletion', {
       p_user_id: userId,
       p_reason: reason || 'Account permanently deleted by administrator.',
     });
 
-    if (beginError || !jobState) {
+    if (beginError || !jobState?.jobId) {
       return new Response(
         JSON.stringify({ success: false, error: beginError?.message || 'Permission denied.' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -61,15 +72,11 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Step 2: Delete auth.users record FIRST while application profile remains suspended & tracked
-    const adminClient = createClient(supabaseUrl, supabaseServiceKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-
+    // Step 2: Delete auth.users record FIRST via service_role
     const { error: authDeleteErr } = await adminClient.auth.admin.deleteUser(userId);
     if (authDeleteErr && !authDeleteErr.message.toLowerCase().includes('not found')) {
-      await userClient.rpc('admin_record_deletion_failure', {
-        p_user_id: userId,
+      await adminClient.rpc('admin_record_deletion_failure', {
+        p_job_id: jobState.jobId,
         p_error: authDeleteErr.message,
       });
 
@@ -83,9 +90,23 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Step 3: Finalize PostgreSQL deletion & audit event atomically (idempotent on retry)
-    const { data: finalized, error: finalizeErr } = await userClient.rpc('admin_finalize_user_deletion', {
-      p_user_id: userId,
+    // Step 3: Independently confirm auth.users record no longer exists
+    const { data: checkUser } = await adminClient.auth.admin.getUserById(userId);
+    if (checkUser?.user) {
+      await adminClient.rpc('admin_record_deletion_failure', {
+        p_job_id: jobState.jobId,
+        p_error: 'Auth user still present after deleteUser call.',
+      });
+      return new Response(
+        JSON.stringify({ success: false, recoverable: true, error: 'Auth user deletion could not be confirmed.' }),
+        { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Step 4: Finalize application deletion via service_role-restricted RPC
+    const { data: finalized, error: finalizeErr } = await adminClient.rpc('admin_finalize_user_deletion', {
+      p_job_id: jobState.jobId,
+      p_actor_admin_id: callerUser.id,
       p_reason: reason || 'Account permanently deleted by administrator.',
     });
 

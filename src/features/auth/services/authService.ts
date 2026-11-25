@@ -352,10 +352,6 @@ export const studentLoginWithUsername = async (
       throw new Error(`Failed to establish verified student session: ${sessionErr.message}`);
     }
 
-    if (data.studentSessionToken && typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem('zirna_student_session_token', data.studentSessionToken);
-    }
-
     const rawProfile = data.profile;
     const profile: UserProfile = {
       id: rawProfile.id,
@@ -956,14 +952,8 @@ export const updateStoredProfile = (data: Partial<UserProfile>): UserProfile | n
 export const signOutUser = async (): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
     try {
-      // Revoke server-side student_sessions ledger entries before tearing down Supabase Auth JWT
-      await supabase.rpc('revoke_all_my_student_sessions');
-      const token = typeof sessionStorage !== 'undefined'
-        ? sessionStorage.getItem('zirna_student_session_token')
-        : null;
-      if (token) {
-        await supabase.rpc('revoke_student_session', { p_token: token });
-      }
+      // Revoke only the current JWT-bound student session in student_sessions
+      await supabase.rpc('revoke_my_current_student_session');
     } catch {
       // Best-effort revocation; proceed to signOut
     }
@@ -972,9 +962,6 @@ export const signOutUser = async (): Promise<void> => {
     } catch {
       // Ignore network teardown errors on logout
     }
-  }
-  if (typeof sessionStorage !== 'undefined') {
-    sessionStorage.removeItem('zirna_student_session_token');
   }
   localStorage.removeItem(LOCAL_STORAGE_USER_KEY);
 };

@@ -1,7 +1,7 @@
 // Supabase Edge Function: student-auth
-// Issues a database-backed student_sessions ledger token AND exchanges verified student
-// credentials for a short-lived Supabase Auth JWT session.
-// Service-role credentials remain strictly server-side inside Deno environment variables.
+// Issues a database-backed student_sessions row AND binds its exact sessionId into
+// the signed Supabase Auth JWT (app_metadata.current_session_id).
+// No reusable custom token is exposed to browser storage.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -30,7 +30,7 @@ Deno.serve(async (req: Request) => {
     const { username, pin } = await req.json();
     if (!username || !pin) {
       return new Response(
-        JSON.stringify({ success: false, error: 'Username and PIN code are required.' }),
+        JSON.stringify({ success: false, error: 'Invalid username or PIN code.' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -39,26 +39,27 @@ Deno.serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // 1. Verify student credentials AND issue authoritative student_sessions ledger entry
+    // 1. Verify student credentials AND create authoritative student_sessions row
     const { data: authResult, error: rpcError } = await adminClient.rpc('issue_student_session', {
       p_username: String(username).trim().toLowerCase(),
       p_pin: String(pin).trim(),
     });
 
-    if (rpcError || !authResult?.success || !authResult?.profile || !authResult?.sessionToken) {
+    if (rpcError || !authResult?.success || !authResult?.profile || !authResult?.sessionId) {
       return new Response(
         JSON.stringify({
           success: false,
-          error: authResult?.error || 'Invalid username or PIN code.',
+          error: 'Invalid username or PIN code.',
         }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     const profile = authResult.profile;
+    const sessionId = authResult.sessionId;
     const studentEmail = profile.email || `${profile.username}@student.zirnastem.internal`;
 
-    // 2. Ensure auth.users identity exists and is unbanned
+    // 2. Ensure auth.users identity exists and bind exact sessionId into app_metadata BEFORE minting JWT
     const { data: existingUser } = await adminClient.auth.admin.getUserById(profile.id);
     if (!existingUser?.user) {
       await adminClient.auth.admin.createUser({
@@ -72,18 +73,29 @@ Deno.serve(async (req: Request) => {
         app_metadata: {
           role: 'student',
           student_username: profile.username,
+          current_session_id: sessionId,
+        },
+      });
+    } else {
+      await adminClient.auth.admin.updateUserById(profile.id, {
+        app_metadata: {
+          role: 'student',
+          student_username: profile.username,
+          current_session_id: sessionId,
         },
       });
     }
 
-    // 3. Generate a single-use magiclink token and exchange it for a real Supabase Auth JWT session
+    // 3. Generate a single-use magiclink token and exchange it for a signed JWT carrying current_session_id
     const { data: linkData, error: linkError } = await adminClient.auth.admin.generateLink({
       type: 'magiclink',
       email: studentEmail,
     });
 
     if (linkError || !linkData?.properties?.hashed_token) {
-      await adminClient.rpc('revoke_student_session', { p_token: authResult.sessionToken });
+      if (authResult.sessionToken) {
+        await adminClient.rpc('revoke_student_session', { p_token: authResult.sessionToken });
+      }
       return new Response(
         JSON.stringify({ success: false, error: 'Failed to establish verified student session.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -100,7 +112,9 @@ Deno.serve(async (req: Request) => {
     });
 
     if (otpError || !sessionData?.session) {
-      await adminClient.rpc('revoke_student_session', { p_token: authResult.sessionToken });
+      if (authResult.sessionToken) {
+        await adminClient.rpc('revoke_student_session', { p_token: authResult.sessionToken });
+      }
       return new Response(
         JSON.stringify({ success: false, error: 'Failed to issue signed session token.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -110,8 +124,6 @@ Deno.serve(async (req: Request) => {
     return new Response(
       JSON.stringify({
         success: true,
-        studentSessionToken: authResult.sessionToken,
-        studentSessionExpiresAt: authResult.expiresAt,
         session: {
           access_token: sessionData.session.access_token,
           refresh_token: sessionData.session.refresh_token,

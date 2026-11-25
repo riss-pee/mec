@@ -27,24 +27,27 @@ async function runTest(id, title, fn) {
 async function main() {
   console.log('=== ZIRNA STEM STUDIO — Phase 1.1.2 Edge Function & Module Contract Tests ===\n');
 
-  // 1. Verify student-auth Edge Function integrates issue_student_session + OTP rollback on failure
-  await runTest('EDGE-01', 'student-auth Edge Function integrates issue_student_session and revokes on OTP failure', async () => {
+  // 1. Verify student-auth Edge Function integrates issue_student_session + JWT app_metadata binding
+  await runTest('EDGE-01', 'student-auth Edge Function binds sessionId into JWT app_metadata without exposing raw token', async () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/student-auth/index.ts'), 'utf8');
     assert(src.includes("rpc('issue_student_session'"), 'Must call issue_student_session RPC');
     assert(src.includes("rpc('revoke_student_session'"), 'Must revoke student_session if JWT generation fails');
-    assert(src.includes('studentSessionToken'), 'Must return studentSessionToken');
-    assert(!src.includes('Access-Control-Expose-Headers: *') && src.includes('SUPABASE_SERVICE_ROLE_KEY'), 'Uses server-side service role key');
+    assert(src.includes('current_session_id: sessionId'), 'Must bind sessionId into JWT app_metadata');
+    assert(!src.includes('studentSessionToken'), 'Must not expose raw reusable studentSessionToken to browser');
+    assert(src.includes('SUPABASE_SERVICE_ROLE_KEY'), 'Uses server-side service role key');
   });
 
-  // 2. Verify admin-delete-user Edge Function implements 2-phase recoverable workflow
-  await runTest('EDGE-02', 'admin-delete-user Edge Function implements 2-phase recoverable deletion', async () => {
+  // 2. Verify admin-delete-user Edge Function implements 2-phase recoverable workflow + Auth absence check
+  await runTest('EDGE-02', 'admin-delete-user Edge Function confirms Auth deletion before service_role finalization', async () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/admin-delete-user/index.ts'), 'utf8');
     const beginIdx = src.indexOf("rpc('admin_begin_user_deletion'");
     const deleteIdx = src.indexOf('auth.admin.deleteUser');
+    const checkIdx = src.indexOf('auth.admin.getUserById');
     const failIdx = src.indexOf("rpc('admin_record_deletion_failure'");
     const finIdx = src.indexOf("rpc('admin_finalize_user_deletion'");
     assert(beginIdx > 0 && deleteIdx > beginIdx, 'Must call admin_begin_user_deletion before auth.admin.deleteUser');
-    assert(failIdx > deleteIdx && finIdx > failIdx, 'Must handle failure recovery before finalizing deletion');
+    assert(failIdx > deleteIdx && checkIdx > failIdx && finIdx > checkIdx, 'Must confirm Auth absence before finalizing deletion');
+    assert(src.includes('p_actor_admin_id: callerUser.id'), 'Must pass verified callerUser.id to service_role finalization');
     assert(src.includes('already_completed'), 'Must handle idempotent retry');
   });
 
