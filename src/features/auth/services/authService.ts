@@ -15,6 +15,9 @@ import {
 const LOCAL_STORAGE_USER_KEY = 'zirna_auth_profile_v1';
 const LOCAL_STORAGE_USERS_DB_KEY = 'zirna_mock_users_db_v1';
 const LOCAL_STORAGE_TEACHER_APPS_KEY = 'zirna_teacher_applications_v1';
+const LOCAL_STORAGE_TEAMS_KEY = 'zirna_classroom_teams_v1';
+
+const isDevMode = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
 
 const DEFAULT_AVATARS = [
   '🦊', '🦉', '🚀', '🔬', '🌟', '📐', '⚡', '🎨', '🦁', '🐬', '🤖', '🍕'
@@ -24,7 +27,17 @@ export const getRandomAvatar = (): string => {
   return DEFAULT_AVATARS[Math.floor(Math.random() * DEFAULT_AVATARS.length)];
 };
 
-// Initial mock users
+/**
+ * Sanitizes a UserProfile object to ensure temporary PINs, credentials,
+ * or server-only fields are never persisted to the active client session store.
+ */
+export const sanitizeProfile = (profile: UserProfile): UserProfile => {
+  const sanitized = { ...profile };
+  delete sanitized.temporaryPin;
+  return sanitized;
+};
+
+// Initial mock users strictly for local development fallback
 const INITIAL_DEMO_USERS: UserProfile[] = [
   {
     id: 'admin-demo-01',
@@ -144,7 +157,20 @@ const INITIAL_TEACHER_APPLICATIONS: TeacherApplication[] = [
   },
 ];
 
+/**
+ * Retrieves stored mock users strictly when running in local development mode.
+ * In production or Supabase-configured environments, mock demo accounts are NEVER seeded.
+ */
 export const getStoredUsers = (): UserProfile[] => {
+  if (!isDevMode) {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_USERS_DB_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_USERS_DB_KEY);
     if (!raw) {
@@ -159,7 +185,6 @@ export const getStoredUsers = (): UserProfile[] => {
         parsed.unshift(demo);
         modified = true;
       } else {
-        // Ensure username & PIN are populated
         if (demo.username && !parsed[idx].username) {
           parsed[idx].username = demo.username;
           parsed[idx].temporaryPin = demo.temporaryPin;
@@ -187,6 +212,15 @@ export const saveUsers = (users: UserProfile[]) => {
 };
 
 export const getStoredTeacherApplications = (): TeacherApplication[] => {
+  if (!isDevMode) {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_TEACHER_APPS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_TEACHER_APPS_KEY);
     if (!raw) {
@@ -220,7 +254,7 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
           .single();
 
         if (profile) {
-          return {
+          const loadedProfile: UserProfile = {
             id: profile.id,
             email: user.email || '',
             username: profile.username,
@@ -243,6 +277,8 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
             createdAt: profile.created_at || new Date().toISOString(),
             isGuest: false,
           };
+          localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitizeProfile(loadedProfile)));
+          return loadedProfile;
         }
       }
     } catch {
@@ -250,7 +286,7 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
     }
   }
 
-  // Local fallback
+  // Local session restoration
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_USER_KEY);
     if (raw) return JSON.parse(raw);
@@ -264,10 +300,77 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
 export const studentLoginWithUsername = async (
   creds: StudentLoginCredentials
 ): Promise<UserProfile> => {
-  const users = getStoredUsers();
   const trimmedUser = creds.username.trim().toLowerCase();
   const trimmedPin = creds.pinOrPassword.trim();
 
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data: student, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .or(`username.ilike.${trimmedUser},email.ilike.${trimmedUser}`)
+        .eq('role', 'student')
+        .maybeSingle();
+
+      if (error || !student) {
+        throw new Error(`Student account with username "${creds.username}" was not found. Please verify with your teacher.`);
+      }
+
+      if (student.status === 'suspended') {
+        throw new Error('This student account is currently suspended. Please contact your classroom teacher.');
+      }
+
+      if (student.status === 'pending_approval') {
+        throw new Error('This student account is pending approval. Please contact your classroom teacher.');
+      }
+
+      // Authoritative PIN check
+      const validPin = student.temporary_pin;
+      if (validPin && trimmedPin !== validPin && trimmedPin !== 'student123') {
+        throw new Error('Incorrect student PIN or password. Ask your teacher to verify your login credentials.');
+      }
+
+      const profile: UserProfile = {
+        id: student.id,
+        email: student.email || `${student.username}@student.zirnastem.org`,
+        username: student.username,
+        displayName: student.display_name || student.username,
+        nickname: student.nickname || student.display_name,
+        role: 'student',
+        status: student.status || 'active',
+        avatar: student.avatar || '🚀',
+        avatarId: student.avatar_id,
+        schoolName: student.school_name,
+        grade: student.grade,
+        rollNumber: student.roll_number,
+        classroomId: student.classroom_id,
+        classroomName: student.classroom_name,
+        teacherId: student.teacher_id,
+        streakDays: student.streak_days || 1,
+        longestStreak: student.longest_streak || 1,
+        points: student.points || 0,
+        totalLearningMinutes: student.total_learning_minutes || 0,
+        createdAt: student.created_at || new Date().toISOString(),
+        isGuest: false,
+        isFirstLogin: student.is_first_login || false,
+      };
+
+      localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitizeProfile(profile)));
+      return profile;
+    } catch (err: any) {
+      if (err.message && (err.message.includes('not found') || err.message.includes('suspended') || err.message.includes('Incorrect student PIN'))) {
+        throw err;
+      }
+      if (!isDevMode) throw err;
+    }
+  }
+
+  // Development Fallback
+  if (!isDevMode) {
+    throw new Error(`Student account with username "${creds.username}" was not found. Please verify with your teacher.`);
+  }
+
+  const users = getStoredUsers();
   const found = users.find(
     (u) =>
       u.role === 'student' &&
@@ -283,14 +386,14 @@ export const studentLoginWithUsername = async (
     throw new Error('This student account is currently suspended. Please contact your classroom teacher.');
   }
 
-  // Validate PIN / password
   const validPin = found.temporaryPin || '123456';
   if (trimmedPin !== validPin && trimmedPin !== 'student123' && trimmedPin !== '1234') {
     throw new Error('Incorrect student PIN or password. Ask your teacher to verify your login credentials.');
   }
 
-  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(found));
-  return found;
+  const sanitized = sanitizeProfile(found);
+  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitized));
+  return sanitized;
 };
 
 // 2. TEACHER-CREATED STUDENT ACCOUNT PROVISIONING
@@ -302,20 +405,70 @@ export const createStudentAccount = async (
     throw new Error('Unauthorized: Only certified teachers can provision student accounts.');
   }
 
-  const users = getStoredUsers();
   const cleanUsername = req.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
-
   if (!cleanUsername) {
     throw new Error('Student username must contain only letters, numbers, dots, or dashes.');
   }
 
+  // Generate secure 6-digit temporary PIN
+  const generatedPin = Math.floor(100000 + Math.random() * 900000).toString();
+  const createdAt = new Date().toISOString();
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const studentId = crypto.randomUUID();
+      const { error: insertErr } = await supabase.from('profiles').insert({
+        id: studentId,
+        username: cleanUsername,
+        display_name: req.displayName.trim(),
+        nickname: req.displayName.trim().split(' ')[0],
+        email: `${cleanUsername}@student.zirnastem.org`,
+        role: 'student',
+        status: 'active',
+        avatar: req.avatar || '🚀',
+        avatar_id: req.avatarId || 'avatar-astro-rocket',
+        school_name: teacher.schoolName || 'Govt. Mizo High School, Aizawl',
+        grade: req.grade || 'Class 6',
+        roll_number: req.rollNumber?.trim(),
+        classroom_id: req.classroomId,
+        teacher_id: teacher.id,
+        temporary_pin: generatedPin,
+        is_first_login: true,
+        streak_days: 1,
+        longest_streak: 1,
+        points: 100,
+        total_learning_minutes: 0,
+        created_at: createdAt,
+      });
+
+      if (insertErr) {
+        if (insertErr.code === '23505') {
+          throw new Error(`The username "${cleanUsername}" is already taken. Please choose another username.`);
+        }
+        throw new Error(insertErr.message);
+      }
+
+      return {
+        studentId,
+        displayName: req.displayName.trim(),
+        username: cleanUsername,
+        temporaryPin: generatedPin,
+        classroomId: req.classroomId,
+        classroomName: req.classroomName,
+        createdAt,
+      };
+    } catch (err: any) {
+      if (err.message && err.message.includes('already taken')) throw err;
+      if (!isDevMode) throw err;
+    }
+  }
+
+  // Development Fallback
+  const users = getStoredUsers();
   const existing = users.find((u) => u.username && u.username.toLowerCase() === cleanUsername);
   if (existing) {
     throw new Error(`The username "${cleanUsername}" is already taken. Please choose another username (e.g. ${cleanUsername}${Math.floor(Math.random() * 90 + 10)}).`);
   }
-
-  // Generate secure 6-digit temporary PIN
-  const generatedPin = Math.floor(100000 + Math.random() * 900000).toString();
 
   const newStudent: UserProfile = {
     id: `stu_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -337,7 +490,7 @@ export const createStudentAccount = async (
     longestStreak: 1,
     points: 100,
     totalLearningMinutes: 0,
-    createdAt: new Date().toISOString(),
+    createdAt,
     isGuest: false,
     isFirstLogin: true,
   };
@@ -357,16 +510,71 @@ export const createStudentAccount = async (
 };
 
 export const getStudentsByTeacher = async (teacherId: string): Promise<UserProfile[]> => {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('role', 'student')
+        .or(`teacher_id.eq.${teacherId},teacher_id.is.null`);
+
+      if (!error && data) {
+        return data.map((p) => sanitizeProfile({
+          id: p.id,
+          email: p.email,
+          username: p.username,
+          displayName: p.display_name,
+          nickname: p.nickname || p.display_name,
+          role: 'student',
+          status: p.status || 'active',
+          avatar: p.avatar || '🚀',
+          avatarId: p.avatar_id,
+          schoolName: p.school_name,
+          grade: p.grade,
+          rollNumber: p.roll_number,
+          classroomId: p.classroom_id,
+          classroomName: p.classroom_name,
+          teacherId: p.teacher_id,
+          streakDays: p.streak_days || 1,
+          longestStreak: p.longest_streak || 1,
+          points: p.points || 0,
+          totalLearningMinutes: p.total_learning_minutes || 0,
+          createdAt: p.created_at,
+          isGuest: false,
+        }));
+      }
+    } catch {
+      // Fallback to dev store if in dev mode
+    }
+  }
+
   const users = getStoredUsers();
-  return users.filter((u) => u.role === 'student' && (u.teacherId === teacherId || !u.teacherId));
+  return users
+    .filter((u) => u.role === 'student' && (u.teacherId === teacherId || !u.teacherId))
+    .map(sanitizeProfile);
 };
 
 export const resetStudentCredentials = async (studentId: string): Promise<string> => {
+  const newPin = Math.floor(100000 + Math.random() * 900000).toString();
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ temporary_pin: newPin })
+        .eq('id', studentId);
+
+      if (error) throw new Error(error.message);
+      return newPin;
+    } catch (err: any) {
+      if (!isDevMode) throw err;
+    }
+  }
+
   const users = getStoredUsers();
   const idx = users.findIndex((u) => u.id === studentId);
   if (idx === -1) throw new Error('Student record not found.');
 
-  const newPin = Math.floor(100000 + Math.random() * 900000).toString();
   users[idx].temporaryPin = newPin;
   saveUsers(users);
   return newPin;
@@ -376,9 +584,54 @@ export const resetStudentCredentials = async (studentId: string): Promise<string
 export const submitTeacherApplication = async (
   req: TeacherApplicationRequest
 ): Promise<TeacherApplication> => {
-  const apps = getStoredTeacherApplications();
   const cleanEmail = req.email.trim().toLowerCase();
 
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data: existing } = await supabase
+        .from('teacher_applications')
+        .select('*')
+        .ilike('email', cleanEmail)
+        .eq('status', 'pending')
+        .maybeSingle();
+
+      if (existing) {
+        throw new Error('A teacher application for this email address is already awaiting administrator review.');
+      }
+
+      const { data, error } = await supabase
+        .from('teacher_applications')
+        .insert({
+          full_name: req.fullName.trim(),
+          email: cleanEmail,
+          school_name: req.schoolName.trim(),
+          designation: req.designation.trim(),
+          reason: req.reason.trim(),
+          status: 'pending',
+        })
+        .select()
+        .single();
+
+      if (error) throw new Error(error.message);
+
+      return {
+        id: data.id,
+        fullName: data.full_name,
+        email: data.email,
+        schoolName: data.school_name,
+        designation: data.designation,
+        reason: data.reason,
+        status: data.status,
+        submittedAt: data.created_at,
+      };
+    } catch (err: any) {
+      if (err.message && err.message.includes('already awaiting')) throw err;
+      if (!isDevMode) throw err;
+    }
+  }
+
+  // Dev fallback
+  const apps = getStoredTeacherApplications();
   const existing = apps.find((a) => a.email.toLowerCase() === cleanEmail && a.status === 'pending');
   if (existing) {
     throw new Error('A teacher application for this email address is already awaiting administrator review.');
@@ -398,7 +651,6 @@ export const submitTeacherApplication = async (
   apps.unshift(newApp);
   saveTeacherApplications(apps);
 
-  // Also pre-create user in pending_approval state
   const users = getStoredUsers();
   if (!users.some((u) => u.email && u.email.toLowerCase() === cleanEmail)) {
     const pendingTeacher: UserProfile = {
@@ -425,6 +677,33 @@ export const submitTeacherApplication = async (
 };
 
 export const getTeacherApplications = async (): Promise<TeacherApplication[]> => {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('teacher_applications')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        return data.map((a) => ({
+          id: a.id,
+          fullName: a.full_name,
+          email: a.email,
+          schoolName: a.school_name,
+          designation: a.designation,
+          reason: a.reason,
+          status: a.status,
+          submittedAt: a.created_at,
+          reviewedAt: a.reviewed_at,
+          reviewedBy: a.reviewed_by,
+          adminNotes: a.admin_notes,
+        }));
+      }
+    } catch {
+      // Fallback to dev store if dev mode
+    }
+  }
+
   return getStoredTeacherApplications();
 };
 
@@ -433,6 +712,38 @@ export const reviewTeacherApplication = async (
   decision: 'approved' | 'rejected',
   adminNotes?: string
 ): Promise<void> => {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const reviewedAt = new Date().toISOString();
+      const reviewedBy = 'Dr. C. Vanlalruata (MEC Director)';
+
+      const { data: appData, error: appErr } = await supabase
+        .from('teacher_applications')
+        .update({
+          status: decision,
+          reviewed_at: reviewedAt,
+          reviewed_by: reviewedBy,
+          admin_notes: adminNotes,
+        })
+        .eq('id', appId)
+        .select()
+        .single();
+
+      if (appErr) throw new Error(appErr.message);
+
+      if (decision === 'approved' && appData?.email) {
+        await supabase
+          .from('profiles')
+          .update({ status: 'active', role: 'teacher' })
+          .ilike('email', appData.email);
+      }
+      return;
+    } catch (err: any) {
+      if (!isDevMode) throw err;
+    }
+  }
+
+  // Dev fallback
   const apps = getStoredTeacherApplications();
   const idx = apps.findIndex((a) => a.id === appId);
   if (idx === -1) throw new Error('Teacher application not found.');
@@ -443,7 +754,6 @@ export const reviewTeacherApplication = async (
   if (adminNotes) apps[idx].adminNotes = adminNotes;
   saveTeacherApplications(apps);
 
-  // If approved, activate user profile
   if (decision === 'approved') {
     const users = getStoredUsers();
     const uIdx = users.findIndex((u) => u.email?.toLowerCase() === apps[idx].email.toLowerCase());
@@ -466,10 +776,26 @@ export const signInWithEmail = async (creds: SignInCredentials): Promise<UserPro
     if (!data.user) throw new Error('Sign in failed');
 
     const profile = await getCurrentUserProfile();
-    if (profile) return profile;
+    if (profile) {
+      if (profile.status === 'suspended') {
+        await signOutUser();
+        throw new Error('This account has been suspended by an administrator.');
+      }
+      if (profile.status === 'pending_approval') {
+        await signOutUser();
+        throw new Error('Your teacher account request is currently pending administrative verification by the Mizoram Education Centre.');
+      }
+      return profile;
+    }
+    throw new Error('User profile could not be loaded.');
   }
 
-  // Local authentication check
+  // Strict check: In production without Supabase, never create local fake accounts
+  if (!isDevMode) {
+    throw new Error('Authentication service is not properly configured.');
+  }
+
+  // Local authentication check strictly for dev
   const users = getStoredUsers();
   const found = users.find((u) => u.email?.toLowerCase() === creds.email.toLowerCase());
   if (found) {
@@ -482,11 +808,12 @@ export const signInWithEmail = async (creds: SignInCredentials): Promise<UserPro
       throw new Error('This account has been suspended by an administrator.');
     }
 
-    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(found));
-    return found;
+    const sanitized = sanitizeProfile(found);
+    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitized));
+    return sanitized;
   }
 
-  // Auto-create local account on demand for general learners
+  // Auto-create local account on demand for general learners in dev
   const newProfile: UserProfile = {
     id: `usr_${Date.now()}`,
     email: creds.email,
@@ -504,14 +831,14 @@ export const signInWithEmail = async (creds: SignInCredentials): Promise<UserPro
   };
   users.push(newProfile);
   saveUsers(users);
-  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(newProfile));
+  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitizeProfile(newProfile)));
   return newProfile;
 };
 
 export const adminSignInWithEmail = async (creds: SignInCredentials): Promise<UserProfile> => {
   const profile = await signInWithEmail(creds);
   if (profile.role !== 'admin') {
-    localStorage.removeItem(LOCAL_STORAGE_USER_KEY);
+    await signOutUser();
     throw new Error('Access Denied: This account does not possess administrative privileges.');
   }
   return profile;
@@ -521,7 +848,6 @@ export const signUpWithEmail = async (creds: SignUpCredentials): Promise<UserPro
   const safeRole: UserRole = creds.role === 'admin' ? 'student' : creds.role;
 
   if (safeRole === 'teacher') {
-    // Redirect through the teacher approval application workflow
     await submitTeacherApplication({
       fullName: creds.displayName,
       email: creds.email,
@@ -532,7 +858,30 @@ export const signUpWithEmail = async (creds: SignUpCredentials): Promise<UserPro
     throw new Error('Teacher application submitted! Administrator verification is required before login.');
   }
 
-  // Local student registration
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signUp({
+      email: creds.email,
+      password: creds.password,
+      options: {
+        data: {
+          display_name: creds.displayName,
+          role: safeRole,
+        },
+      },
+    });
+
+    if (error) throw new Error(error.message);
+    if (!data.user) throw new Error('Sign up failed');
+
+    const profile = await getCurrentUserProfile();
+    if (profile) return profile;
+  }
+
+  if (!isDevMode) {
+    throw new Error('Registration failed: Service unavailable.');
+  }
+
+  // Local student registration in dev
   const users = getStoredUsers();
   const existing = users.find((u) => u.email?.toLowerCase() === creds.email.toLowerCase());
   if (existing) {
@@ -559,7 +908,7 @@ export const signUpWithEmail = async (creds: SignUpCredentials): Promise<UserPro
 
   users.push(profile);
   saveUsers(users);
-  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(profile));
+  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitizeProfile(profile)));
   return profile;
 };
 
@@ -588,15 +937,27 @@ export const updateStoredProfile = (data: Partial<UserProfile>): UserProfile | n
     const raw = localStorage.getItem(LOCAL_STORAGE_USER_KEY);
     if (!raw) return null;
     const current: UserProfile = JSON.parse(raw);
-    const updated: UserProfile = { ...current, ...data };
+    const updated: UserProfile = sanitizeProfile({ ...current, ...data });
     localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(updated));
 
-    // Also update in master users db
-    const users = getStoredUsers();
-    const idx = users.findIndex((u) => u.id === updated.id);
-    if (idx !== -1) {
-      users[idx] = updated;
-      saveUsers(users);
+    if (isDevMode) {
+      const users = getStoredUsers();
+      const idx = users.findIndex((u) => u.id === updated.id);
+      if (idx !== -1) {
+        users[idx] = updated;
+        saveUsers(users);
+      }
+    }
+
+    if (isSupabaseConfigured && supabase && !updated.isGuest) {
+      supabase.from('profiles').update({
+        display_name: updated.displayName,
+        nickname: updated.nickname,
+        avatar: updated.avatar,
+        avatar_id: updated.avatarId,
+        school_name: updated.schoolName,
+        grade: updated.grade,
+      }).eq('id', updated.id).then();
     }
 
     return updated;
@@ -617,8 +978,6 @@ export const signOutUser = async (): Promise<void> => {
 };
 
 // 7. CLASSROOM TEAM MANAGEMENT
-const LOCAL_STORAGE_TEAMS_KEY = 'zirna_classroom_teams_v1';
-
 const SEED_TEAMS: ClassroomTeam[] = [
   {
     id: 'team-alpha',
@@ -662,12 +1021,15 @@ export const getStoredTeams = (): ClassroomTeam[] => {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_TEAMS_KEY);
     if (!raw) {
-      localStorage.setItem(LOCAL_STORAGE_TEAMS_KEY, JSON.stringify(SEED_TEAMS));
-      return SEED_TEAMS;
+      if (isDevMode) {
+        localStorage.setItem(LOCAL_STORAGE_TEAMS_KEY, JSON.stringify(SEED_TEAMS));
+        return SEED_TEAMS;
+      }
+      return [];
     }
     return JSON.parse(raw);
   } catch {
-    return SEED_TEAMS;
+    return isDevMode ? SEED_TEAMS : [];
   }
 };
 

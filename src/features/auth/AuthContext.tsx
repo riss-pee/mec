@@ -51,7 +51,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const initAuth = async () => {
       try {
         const profile = await authService.getCurrentUserProfile();
-        setUser(profile);
+        if (profile?.status === 'suspended') {
+          await authService.signOutUser();
+          setUser(null);
+          toast.error('Your account is currently suspended.');
+        } else {
+          setUser(profile);
+        }
       } catch {
         setUser(null);
       } finally {

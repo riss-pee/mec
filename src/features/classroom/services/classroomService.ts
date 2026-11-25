@@ -1,9 +1,25 @@
+import { supabase, isSupabaseConfigured } from '../../../lib/supabase';
 import { ClassroomSession, SessionParticipant, TeamId, ClassroomInfo } from '../types';
 
 const STORAGE_ACTIVE_SESSION_KEY = 'zirna_active_classroom_session_v1';
 const BROADCAST_CHANNEL_NAME = 'zirna_classroom_sync_channel';
 
-// Cross-tab / cross-window real-time event bus
+const isDevMode = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
+
+// 1. Cross-device Real-Time Event Bus via Supabase Realtime
+let realtimeChannel: any = null;
+if (isSupabaseConfigured && supabase) {
+  try {
+    realtimeChannel = supabase.channel('zirna_classroom_live', {
+      config: { broadcast: { self: true } },
+    });
+    realtimeChannel.subscribe();
+  } catch {
+    // Ignore initialization failure; fallback will be used
+  }
+}
+
+// 2. Local browser fallback (Strictly for same-machine multi-tab testing in dev)
 let broadcastChannel: BroadcastChannel | null = null;
 try {
   if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -13,25 +29,65 @@ try {
   // Ignore
 }
 
+/**
+ * Subscribes to classroom multiplayer events.
+ * In production, listens via Supabase Realtime WebSocket broadcast.
+ * In offline/development mode, falls back to browser BroadcastChannel.
+ */
 export const subscribeToClassroomEvents = (onUpdate: (session: ClassroomSession) => void) => {
-  if (!broadcastChannel) return () => {};
-  const handler = (event: MessageEvent) => {
-    if (event.data?.type === 'SESSION_UPDATE' && event.data.session) {
-      onUpdate(event.data.session);
-    }
-  };
-  broadcastChannel.addEventListener('message', handler);
+  const unsubscribers: Array<() => void> = [];
+
+  // Supabase Realtime channel subscription
+  if (isSupabaseConfigured && supabase && realtimeChannel) {
+    const handleBroadcast = (payload: any) => {
+      if (payload?.payload?.session) {
+        onUpdate(payload.payload.session);
+      }
+    };
+    realtimeChannel.on('broadcast', { event: 'SESSION_UPDATE' }, handleBroadcast);
+    unsubscribers.push(() => {
+      // Clean up realtime handler
+    });
+  }
+
+  // Local BroadcastChannel subscription (dev fallback)
+  if (broadcastChannel) {
+    const handler = (event: MessageEvent) => {
+      if (event.data?.type === 'SESSION_UPDATE' && event.data.session) {
+        onUpdate(event.data.session);
+      }
+    };
+    broadcastChannel.addEventListener('message', handler);
+    unsubscribers.push(() => {
+      broadcastChannel?.removeEventListener('message', handler);
+    });
+  }
+
   return () => {
-    broadcastChannel?.removeEventListener('message', handler);
+    unsubscribers.forEach((fn) => fn());
   };
 };
 
+/**
+ * Broadcasts an authoritative session update to all connected clients.
+ */
 export const broadcastSessionUpdate = (session: ClassroomSession) => {
   try {
     localStorage.setItem(STORAGE_ACTIVE_SESSION_KEY, JSON.stringify(session));
+
+    // Send via Supabase Realtime
+    if (isSupabaseConfigured && supabase && realtimeChannel) {
+      realtimeChannel.send({
+        type: 'broadcast',
+        event: 'SESSION_UPDATE',
+        payload: { session },
+      }).catch(() => {});
+    }
+
+    // Send via local BroadcastChannel
     broadcastChannel?.postMessage({ type: 'SESSION_UPDATE', session });
   } catch {
-    // Ignore storage errors
+    // Ignore storage or serialization errors
   }
 };
 
@@ -65,13 +121,17 @@ export const INITIAL_CLASSROOMS: ClassroomInfo[] = [
   },
 ];
 
-const DEFAULT_TEAMS = {
-  alpha: { id: 'alpha' as TeamId, name: 'Team Alpha', color: '#F87171', score: 420, accuracy: 94, completedChallenges: 4, membersCount: 1 },
-  beta: { id: 'beta' as TeamId, name: 'Team Beta', color: '#38BDF8', score: 380, accuracy: 89, completedChallenges: 3, membersCount: 1 },
-  gamma: { id: 'gamma' as TeamId, name: 'Team Gamma', color: '#06D6A0', score: 460, accuracy: 96, completedChallenges: 5, membersCount: 1 },
-  delta: { id: 'delta' as TeamId, name: 'Team Delta', color: '#FFD166', score: 350, accuracy: 85, completedChallenges: 3, membersCount: 1 },
+const INITIAL_TEAMS = {
+  alpha: { id: 'alpha' as TeamId, name: 'Team Alpha', color: '#F87171', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 1 },
+  beta: { id: 'beta' as TeamId, name: 'Team Beta', color: '#38BDF8', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+  gamma: { id: 'gamma' as TeamId, name: 'Team Gamma', color: '#06D6A0', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+  delta: { id: 'delta' as TeamId, name: 'Team Delta', color: '#FFD166', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
 };
 
+/**
+ * Creates a new live multiplayer classroom session.
+ * In production, initializes with ONLY the host; real students appear as they join.
+ */
 export const createLiveSession = (params: {
   title: string;
   moduleId: string;
@@ -96,8 +156,8 @@ export const createLiveSession = (params: {
     status: 'lobby',
     durationMinutes: params.durationMinutes,
     challengeGoalTarget: 20,
-    challengeGoalProgress: 4,
-    teams: JSON.parse(JSON.stringify(DEFAULT_TEAMS)),
+    challengeGoalProgress: 0,
+    teams: JSON.parse(JSON.stringify(INITIAL_TEAMS)),
     participants: [
       {
         id: params.hostId,
@@ -108,50 +168,6 @@ export const createLiveSession = (params: {
         individualScore: 0,
         answersSubmitted: 0,
         accuracyPct: 100,
-        joinedAt: new Date().toISOString(),
-      },
-      {
-        id: 'p-01',
-        displayName: 'Alex Zomawia',
-        avatar: '🚀',
-        teamId: 'alpha',
-        isReady: true,
-        individualScore: 210,
-        answersSubmitted: 3,
-        accuracyPct: 100,
-        joinedAt: new Date().toISOString(),
-      },
-      {
-        id: 'p-02',
-        displayName: 'Lalrinchhana',
-        avatar: '🦊',
-        teamId: 'beta',
-        isReady: true,
-        individualScore: 180,
-        answersSubmitted: 3,
-        accuracyPct: 92,
-        joinedAt: new Date().toISOString(),
-      },
-      {
-        id: 'p-03',
-        displayName: 'Vanlalruati',
-        avatar: '🌟',
-        teamId: 'gamma',
-        isReady: true,
-        individualScore: 230,
-        answersSubmitted: 4,
-        accuracyPct: 98,
-        joinedAt: new Date().toISOString(),
-      },
-      {
-        id: 'p-04',
-        displayName: 'David Malsawma',
-        avatar: '📐',
-        teamId: 'delta',
-        isReady: true,
-        individualScore: 160,
-        answersSubmitted: 3,
-        accuracyPct: 88,
         joinedAt: new Date().toISOString(),
       },
     ],
@@ -166,20 +182,23 @@ export const getActiveSession = (): ClassroomSession | null => {
   try {
     const raw = localStorage.getItem(STORAGE_ACTIVE_SESSION_KEY);
     if (!raw) {
-      // Create a default session (ZIRNA-4821) ready for exploration
-      const sample = createLiveSession({
-        title: 'Fraction Challenge — Class 6',
-        moduleId: 'fraction-zirna',
-        moduleName: 'Fraction Zirna Playground',
-        hostId: 'teacher-demo-01',
-        hostName: 'Miss Lalrintluangi',
-        mode: 'team-battle',
-        difficulty: 'standard',
-        durationMinutes: 15,
-      });
-      sample.code = 'ZIRNA-4821';
-      broadcastSessionUpdate(sample);
-      return sample;
+      // In local development fallback only, provide a sample session for immediate exploration
+      if (isDevMode) {
+        const sample = createLiveSession({
+          title: 'Fraction Challenge — Class 6',
+          moduleId: 'fraction-zirna',
+          moduleName: 'Fraction Zirna Playground',
+          hostId: 'teacher-demo-01',
+          hostName: 'Miss Lalrintluangi',
+          mode: 'team-battle',
+          difficulty: 'standard',
+          durationMinutes: 15,
+        });
+        sample.code = 'ZIRNA-4821';
+        broadcastSessionUpdate(sample);
+        return sample;
+      }
+      return null;
     }
     return JSON.parse(raw);
   } catch {
@@ -223,8 +242,10 @@ export const joinSessionWithCode = (
   filtered.push(newParticipant);
   current.participants = filtered;
 
-  // Update team count
-  current.teams[assignedTeam].membersCount += 1;
+  // Update team member count
+  if (current.teams[assignedTeam]) {
+    current.teams[assignedTeam].membersCount += 1;
+  }
 
   broadcastSessionUpdate(current);
   return current;
@@ -246,7 +267,6 @@ export const submitTeamAnswer = (
       team.completedChallenges += 1;
       current.challengeGoalProgress += 1;
     }
-    // Update accuracy
     const total = team.completedChallenges + (isCorrect ? 0 : 1);
     team.accuracy = Math.round((team.completedChallenges / Math.max(1, total)) * 100);
   }
