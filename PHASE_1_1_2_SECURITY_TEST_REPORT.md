@@ -5,54 +5,33 @@
 
 ---
 
-## 1. Distinction Between Simulated DB Tests and Staging Integration Tests
+## 1. Execution Summary
 
-- **Isolated PGlite PostgreSQL Suite (`scripts/db-security-tests.mjs`):** Runs all 8 forward-only SQL migrations in an in-memory `@electric-sql/pglite` PostgreSQL instance with `anon`/`authenticated` role switching (`SET LOCAL ROLE`) and JWT claim injection (`request.jwt.claim.sub`). Because PGlite WASM does not bundle `pgcrypto`, a deterministic PL/pgSQL crypto shim (`crypt`/`gen_salt`/`gen_random_bytes`/`digest`) was used for test execution. This suite verifies SQL logic, RLS policies, privilege revocations, triggers, rate limiting, and state transitions, **not** production Bcrypt CPU cost or Deno Edge Function HTTP transport.
-- **Playwright E2E Suite (`npx playwright test`):** Skipped at user request during this verification pass (`task-4760` cancelled); therefore live browser E2E execution is **not** claimed as passed for Phase 1.1.2.
-
----
-
-## 2. Commands Executed & Actual Outputs
-
-### TypeScript Check (`npx tsc --noEmit`)
-- **Result:** Exited with code `0` (**0 errors**).
-
-### Production Build (`npm run build`)
-- **Result:** Exited with code `0` (`vite v6.4.6 building for production... ✓ 2254 modules transformed... ✓ built in 14.44s`).
-
-### Isolated Database Security Suite (`npm run test:security:db`)
-- **Result:** Exited with code `0` — **24 passed, 0 failed (Total: 24)**.
-
-| Test ID | Security Assertion | Result |
-|---|---|---|
-| `TEST-01` | Anonymous score submission is rejected | **PASS** |
-| `TEST-02` | Student cannot award points to another team | **PASS** |
-| `TEST-03` | Student cannot modify own score via direct table `UPDATE` | **PASS** |
-| `TEST-04` | Student cannot modify another participant record | **PASS** |
-| `TEST-05` | Repeated submissions cannot duplicate points (idempotency) | **PASS** |
-| `TEST-06` | Participant cannot submit scores to another session | **PASS** |
-| `TEST-07` | Anonymous users cannot access private participant records | **PASS** |
-| `TEST-08` | Unauthorized/anonymous users cannot join session or spoof another student | **PASS** |
-| `TEST-09` | Suspended teachers cannot reset student PINs | **PASS** |
-| `TEST-10` | Teachers cannot provision credentials for unrelated students | **PASS** |
-| `TEST-11` | Non-students cannot authenticate through student login RPC | **PASS** |
-| `TEST-12` | Expired or revoked student sessions are rejected server-side | **PASS** |
-| `TEST-13` | Non-admins cannot call administrative RPCs; super-admin enforced for admin role | **PASS** |
-| `TEST-14` | Audit logs cannot be directly inserted, modified, or deleted | **PASS** |
-| `TEST-15` | Realtime subscribers cannot access unauthorized sessions | **PASS** |
-| `TEST-16` | Incorrect answer awards 0 points regardless of client expectations | **PASS** |
-| `TEST-17` | Suspended student cannot submit score using existing JWT | **PASS** |
-| `TEST-18` | PIN reset and logout invalidate existing student sessions | **PASS** |
-| `TEST-19` | Student identity mismatch (teacher JWT) rejected on student-only RPCs | **PASS** |
-| `TEST-20` | Account deletion failure recovery and idempotent retry without duplicate audits | **PASS** |
-| `TEST-21` | Spoofed/missing IP headers do not create a shared global DoS bucket | **PASS** |
-| `TEST-22` | Direct `INSERT` into `admin_audit_logs` is rejected | **PASS** |
-| `TEST-23` | Client team-selection manipulation prevented on join and re-join | **PASS** |
-| `TEST-24` | All 7 multiplayer problem payloads validated server-side | **PASS** |
+| Command | Environment | Passed | Failed | Skipped / Not Run | Status |
+|---|---|---|---|---|---|
+| `npx tsc --noEmit` | Local Node v24.13.0 / TypeScript 5.8.2 | 1 | 0 | 0 | **PASS** (0 errors) |
+| `npm run build` | Local Vite 6.4.6 (`vite build`) | 1 | 0 | 0 | **PASS** (built in `13.45s`) |
+| `npm run test:security:db` | Isolated `@electric-sql/pglite` PostgreSQL | **24** | **0** | **0** | **PASS** (simulated DB + crypto shim) |
+| `npm run test:security:edge` | Local Node v24.13.0 contract verification | **4** | **0** | **0** | **PASS** (source/contract checks) |
+| `npx playwright test` | Playwright 1.65.0 | 0 | 0 | 42 | **NOT EXECUTED** (skipped per user request) |
 
 ---
 
-## 3. Remaining Staging Verification Requirements
+## 2. Database Security Suite (`npm run test:security:db`)
 
-1. Run `npx playwright test` against a local/staging build to verify browser UI flows (`SEC-01` through `SEC-11`).
-2. Deploy `20261125040000_phase_1_1_2_security_hardening.sql` and Edge Functions (`student-auth`, `admin-delete-user`) to an isolated staging Supabase project and verify real `pgcrypto` Bcrypt hashing, Edge Function JWT issuance, and `realtime.messages` RLS enforcement.
+- **Substitute & Shim Disclosure:** Executed against an isolated in-memory `@electric-sql/pglite` PostgreSQL engine (`scripts/db-security-tests.mjs`). PGlite WASM does not bundle `pgcrypto`, so a deterministic PL/pgSQL shim (`gen_salt`, `crypt`, `gen_random_bytes`, `digest`) was loaded. **This test does not verify real Bcrypt CPU cost or real `pgcrypto` entropy.** It also applies pre-migration shims for two pre-existing legacy migration gaps (`20261113010000` missing `'admin'` in `user_role_type`; `20261113020000` referencing `profiles.classroom_id` and `is_teacher()`).
+- **Result:** `Summary: 24 passed, 0 failed (Total: 24)` covering `TEST-01` through `TEST-24` (anonymous denial, cross-team denial, direct table UPDATE denial, idempotency, cross-session denial, private participant RLS, suspended teacher PIN reset denial, unrelated teacher provisioning denial, non-student auth denial, session expiration/revocation, super-admin escalation guard, immutable audit logs, Realtime helper authorization, wrong-answer 0-point grading, suspended JWT score rejection, PIN reset & logout session invalidation, teacher identity mismatch, 2-phase deletion failure & retry, spoofed/missing IP throttling, direct audit INSERT denial, balanced team assignment, and all 7 multiplayer problem payloads).
+
+---
+
+## 3. Edge Function & Module Contract Suite (`npm run test:security:edge`)
+
+- **Result:** `Summary: 4 passed, 0 failed (Total: 4)` (`EDGE-01`, `EDGE-02`, `MOD-01`, `AUTH-01`).
+- **Limitation:** Verifies Edge Function and module source contracts locally; live Deno HTTP execution against Supabase Auth requires staging deployment.
+
+---
+
+## 4. Infrastructure-Dependent Tests Not Executed
+
+- **Live Supabase Realtime WebSocket Pub/Sub & Deno Edge Function Runtime:** Supabase CLI is not installed and Docker daemon is not running on this host.
+- **Playwright Browser E2E (`npx playwright test`):** Skipped per user instruction (`task-4666` / `task-4760` cancelled).

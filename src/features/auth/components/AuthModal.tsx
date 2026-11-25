@@ -15,6 +15,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { useAuth } from '../AuthContext';
+import { isDevFallback } from '../services/authService';
 import { UserRole, AuthModalView } from '../types';
 import { toast } from 'sonner';
 
@@ -88,13 +89,15 @@ export const AuthModal: React.FC = () => {
   };
 
   const fillDemoTeacher = () => {
+    if (!isDevFallback) return;
     setEmail('teacher@zirnastem.org');
-    setPassword('teacher123');
+    setPassword('dev-teacher-local');
   };
 
   const fillDemoStudent = () => {
+    if (!isDevFallback) return;
     setEmail('alex@zirnastem.org');
-    setPassword('student123');
+    setPassword('829410');
   };
 
   return (
@@ -238,10 +241,11 @@ export const AuthModal: React.FC = () => {
               </button>
             </form>
 
-            {/* Quick Demo Logins for Fast Demonstration */}
+            {/* Quick Demo Logins strictly for offline local development */}
+            {isDevFallback && (
             <div className="mt-6 pt-4 border-t border-black/10">
               <div className="text-[10px] font-mono uppercase text-slate-500 font-bold mb-2">
-                Quick 1-Click Demo Accounts:
+                Quick 1-Click Demo Accounts (Dev Only):
               </div>
               <div className="grid grid-cols-2 gap-2 text-[11px] font-mono font-bold">
                 <button
@@ -260,6 +264,7 @@ export const AuthModal: React.FC = () => {
                 </button>
               </div>
             </div>
+            )}
 
             {/* Guest Entry Option */}
             <div className="mt-4 text-center">
