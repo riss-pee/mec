@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { 
   Flame, 
@@ -24,7 +24,8 @@ import {
   getAchievements, 
   getActivityLog, 
   getPast7DaysStreak, 
-  getStudentAnalytics, 
+  getStudentAnalytics,
+  fetchAuthoritativeProgress,
   COURSE_PATHWAYS 
 } from '../services/progressService';
 import { MODULES_REGISTRY } from '../../../data/modulesRegistry';
@@ -44,10 +45,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const { user } = useAuth();
   const [activityFilter, setActivityFilter] = useState<'today' | 'week' | 'month' | 'all'>('week');
 
-  const achievements = getAchievements();
-  const activityLogs = getActivityLog();
-  const streakDays = getPast7DaysStreak();
-  const analytics = getStudentAnalytics();
+  const [achievements, setAchievements] = useState(getAchievements);
+  const [activityLogs, setActivityLogs] = useState(getActivityLog);
+  const [streakDays, setStreakDays] = useState(getPast7DaysStreak);
+  const [analytics, setAnalytics] = useState(getStudentAnalytics);
+
+  useEffect(() => {
+    let active = true;
+    fetchAuthoritativeProgress().then((res) => {
+      if (!active) return;
+      setAchievements(res.achievements);
+      setActivityLogs(res.activityLogs);
+      setStreakDays(res.streakDays);
+      setAnalytics(res.analytics);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [user?.id]);
 
   const unlockedCount = achievements.filter((a) => a.isUnlocked).length;
 

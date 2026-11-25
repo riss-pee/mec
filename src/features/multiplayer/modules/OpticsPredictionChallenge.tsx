@@ -10,28 +10,28 @@ export const OpticsPredictionChallenge: React.FC = () => {
   const [isRevealed, setIsRevealed] = useState(false);
 
   const handleRevealSimulation = async () => {
-    const isCorrect = prediction === '30';
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `optics_${Date.now()}`;
 
     try {
-      await submitTeamAnswer('alpha', {
+      const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'optics-pred-1',
         answer: prediction,
         submissionId,
       });
 
-      recordCompletedActivity({
+      const xpRes = await recordCompletedActivity({
         moduleId: 'optics-lab',
+        activityId: 'optics-pred-1',
+        answer: prediction,
+        completionId: `xp_${submissionId}`,
         moduleTitle: 'Ray Tracing Optics Lab',
         activityName: 'Scientific Ray Prediction: Lens Formula 1/f = 1/v - 1/u',
-        score: isCorrect ? 100 : 70,
-        maxScore: 100,
-        pointsEarned: isCorrect ? 100 : 0,
         category: 'physics',
       });
 
       setIsRevealed(true);
-      toast.success(isCorrect ? 'Simulation verified! Scientific reasoning points awarded.' : 'Prediction recorded.');
+      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+      toast.success(xpRes.isCorrect ? `Simulation verified! +${awarded} XP awarded.` : 'Prediction recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit optics prediction.');
     }

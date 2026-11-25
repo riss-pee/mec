@@ -1,8 +1,20 @@
 import { Achievement, ActivityItem, CoursePathway, DayStreakStatus, StudentAnalytics } from '../types';
 import { MODULES_REGISTRY } from '../../../data/modulesRegistry';
+import { supabase, isSupabaseConfigured } from '../../../lib/supabase';
 
 const LOCAL_ACHIEVEMENTS_KEY = 'zirna_user_achievements_v1';
 const LOCAL_ACTIVITY_LOG_KEY = 'zirna_user_activity_log_v1';
+const isDevFallback = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
+
+const DEV_ACTIVITY_ANSWERS: Record<string, { answer: string; title: string; points: number }> = {
+  'fraction-team-1': { answer: '4:1', title: 'Collaborative Fraction Division (1/4)', points: 100 },
+  'grid-collab-1': { answer: '75', title: 'Collaborative Grid Challenge (75% Target)', points: 100 },
+  'symmetry-team-1': { answer: '1,3,4,6,11', title: 'Team Symmetry Reflection', points: 100 },
+  'optics-pred-1': { answer: '30', title: 'Biconvex Lens at 2f Prediction', points: 100 },
+  'abacus-relay-1': { answer: '623', title: 'Abacus Three-Stage Relay (348 + 275)', points: 100 },
+  'coord-def-1': { answer: '-4,6', title: 'Quadrant II Artillery Defense (-4, +6)', points: 100 },
+  'numline-race-1': { answer: '1', title: 'Signed Integer Team Race (-3 + 8 - 4)', points: 100 },
+};
 
 export const INITIAL_ACHIEVEMENTS: Achievement[] = [
   {
@@ -189,6 +201,7 @@ export const COURSE_PATHWAYS: CoursePathway[] = [
 ];
 
 export const getAchievements = (): Achievement[] => {
+  if (!isDevFallback) return [];
   try {
     const raw = localStorage.getItem(LOCAL_ACHIEVEMENTS_KEY);
     if (!raw) {
@@ -202,6 +215,7 @@ export const getAchievements = (): Achievement[] => {
 };
 
 export const getActivityLog = (): ActivityItem[] => {
+  if (!isDevFallback) return [];
   try {
     const raw = localStorage.getItem(LOCAL_ACTIVITY_LOG_KEY);
     if (!raw) {
@@ -214,21 +228,191 @@ export const getActivityLog = (): ActivityItem[] => {
   }
 };
 
-export const recordCompletedActivity = (item: Omit<ActivityItem, 'id' | 'timestamp'>): ActivityItem => {
-  const fullItem: ActivityItem = {
-    ...item,
-    id: `act_${Date.now()}`,
-    timestamp: new Date().toISOString(),
-  };
+export interface RecordActivityRequest {
+  moduleId: string;
+  activityId: string;
+  answer: string;
+  completionId: string;
+  moduleTitle?: string;
+  activityName?: string;
+  category?: ActivityItem['category'];
+}
 
-  const logs = getActivityLog();
-  logs.unshift(fullItem);
-  try {
-    localStorage.setItem(LOCAL_ACTIVITY_LOG_KEY, JSON.stringify(logs.slice(0, 50)));
-  } catch {
-    // Ignore storage issues
+export interface RecordActivityResult {
+  item: ActivityItem;
+  isCorrect: boolean;
+  xpAwarded: number;
+  totalPoints?: number;
+}
+
+/**
+ * Records a completed learning activity.
+ * In production: delegates strictly to server-authoritative `record_learning_activity` RPC.
+ * Never trusts client-supplied XP, points, or correctness.
+ */
+export const recordCompletedActivity = async (
+  req: RecordActivityRequest
+): Promise<RecordActivityResult> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('record_learning_activity', {
+      p_module_id: req.moduleId,
+      p_activity_id: req.activityId,
+      p_answer: req.answer,
+      p_completion_id: req.completionId,
+    });
+
+    if (error || !data || !data.success) {
+      throw new Error(data?.error || error?.message || 'Failed to record authoritative learning progress.');
+    }
+
+    const item: ActivityItem = {
+      id: data.activityId || req.completionId,
+      moduleId: req.moduleId,
+      moduleTitle: req.moduleTitle || req.moduleId,
+      activityName: req.activityName || req.activityId,
+      score: data.score ?? 0,
+      maxScore: 100,
+      pointsEarned: data.xpAwarded ?? 0,
+      timestamp: new Date().toISOString(),
+      category: req.category || 'classroom',
+    };
+
+    return {
+      item,
+      isCorrect: Boolean(data.isCorrect),
+      xpAwarded: Number(data.xpAwarded ?? 0),
+      totalPoints: typeof data.totalPoints === 'number' ? data.totalPoints : undefined,
+    };
   }
-  return fullItem;
+
+  // Non-authoritative local dev preview only
+  if (isDevFallback) {
+    const spec = DEV_ACTIVITY_ANSWERS[req.activityId];
+    const isCorrect = spec
+      ? req.answer.trim().toLowerCase() === spec.answer.trim().toLowerCase()
+      : false;
+    const xpAwarded = isCorrect && spec ? spec.points : 0;
+
+    const fullItem: ActivityItem = {
+      id: req.completionId || `act_${Date.now()}`,
+      moduleId: req.moduleId,
+      moduleTitle: req.moduleTitle || req.moduleId,
+      activityName: req.activityName || spec?.title || req.activityId,
+      score: isCorrect ? 100 : 0,
+      maxScore: 100,
+      pointsEarned: xpAwarded,
+      timestamp: new Date().toISOString(),
+      category: req.category || 'classroom',
+    };
+
+    const logs = getActivityLog();
+    if (!logs.some((l) => l.id === fullItem.id)) {
+      logs.unshift(fullItem);
+      try {
+        localStorage.setItem(LOCAL_ACTIVITY_LOG_KEY, JSON.stringify(logs.slice(0, 50)));
+      } catch {
+        // Ignore storage issues
+      }
+    }
+    return { item: fullItem, isCorrect, xpAwarded };
+  }
+
+  throw new Error('Progress service unavailable: Cloud connection required.');
+};
+
+export const fetchAuthoritativeProgress = async (): Promise<{
+  achievements: Achievement[];
+  activityLogs: ActivityItem[];
+  streakDays: DayStreakStatus[];
+  analytics: StudentAnalytics;
+}> => {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      achievements: getAchievements(),
+      activityLogs: getActivityLog(),
+      streakDays: getPast7DaysStreak(),
+      analytics: getStudentAnalytics(),
+    };
+  }
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    return {
+      achievements: [],
+      activityLogs: [],
+      streakDays: getPast7DaysStreak(),
+      analytics: { subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 }, weeklyMinutes: [0, 0, 0, 0, 0, 0, 0], totalChallengesCompleted: 0, totalPoints: 0 },
+    };
+  }
+
+  const [{ data: catalog }, { data: unlocked }, { data: acts }, { data: daily }, { data: prof }] = await Promise.all([
+    supabase.from('achievements').select('*'),
+    supabase.from('user_achievements').select('*').eq('user_id', user.id),
+    supabase.from('learning_activity').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(50),
+    supabase.from('daily_activity').select('*').eq('user_id', user.id).order('activity_date', { ascending: false }).limit(7),
+    supabase.from('profiles').select('points').eq('id', user.id).maybeSingle(),
+  ]);
+
+  const unlockedMap = new Map((unlocked || []).map((u: any) => [u.achievement_id, u]));
+  const achievements: Achievement[] = (catalog || []).map((c: any) => {
+    const ua: any = unlockedMap.get(c.id);
+    return {
+      id: c.id,
+      title: c.title,
+      description: c.description,
+      icon: c.icon,
+      badgeColor: c.badge_color,
+      category: c.category,
+      maxProgress: c.max_progress,
+      progress: ua?.progress || 0,
+      isUnlocked: Boolean(ua?.is_unlocked),
+      unlockedAt: ua?.unlocked_at || undefined,
+    };
+  });
+
+  const activityLogs: ActivityItem[] = (acts || []).map((a: any) => ({
+    id: a.id,
+    moduleId: a.module_id,
+    moduleTitle: a.module_title,
+    activityName: a.activity_name,
+    score: a.score,
+    maxScore: a.max_score,
+    pointsEarned: a.points_earned,
+    timestamp: a.created_at,
+    category: a.category,
+  }));
+
+  const dailyMap = new Map((daily || []).map((d: any) => [d.activity_date, d]));
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const now = new Date();
+  const streakDays: DayStreakStatus[] = [];
+  const weeklyMinutes: number[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    const dateStr = d.toISOString().split('T')[0];
+    const row: any = dailyMap.get(dateStr);
+    streakDays.push({
+      dayName: dayNames[d.getDay()],
+      dateStr,
+      hasActivity: Boolean(row && row.challenges_count > 0),
+      challengesCount: row?.challenges_count || 0,
+      isToday: i === 0,
+    });
+    weeklyMinutes.push(row?.minutes_spent || 0);
+  }
+
+  return {
+    achievements,
+    activityLogs,
+    streakDays,
+    analytics: {
+      subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 },
+      weeklyMinutes,
+      totalChallengesCompleted: activityLogs.length,
+      totalPoints: prof?.points || 0,
+    },
+  };
 };
 
 export const getPast7DaysStreak = (): DayStreakStatus[] => {
@@ -241,9 +425,7 @@ export const getPast7DaysStreak = (): DayStreakStatus[] => {
     d.setDate(now.getDate() - i);
     const dayName = dayNames[d.getDay()];
     const dateStr = d.toISOString().split('T')[0];
-    
-    // Simulate active days: past 5 days have activity, today has activity
-    const hasActivity = i <= 4;
+    const hasActivity = isDevFallback ? i <= 4 : false;
     days.push({
       dayName,
       dateStr,
@@ -257,6 +439,14 @@ export const getPast7DaysStreak = (): DayStreakStatus[] => {
 };
 
 export const getStudentAnalytics = (): StudentAnalytics => {
+  if (!isDevFallback) {
+    return {
+      subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 },
+      weeklyMinutes: [0, 0, 0, 0, 0, 0, 0],
+      totalChallengesCompleted: 0,
+      totalPoints: 0,
+    };
+  }
   return {
     subjectAccuracy: {
       fractions: 92,

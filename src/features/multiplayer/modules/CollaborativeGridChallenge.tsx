@@ -24,26 +24,28 @@ export const CollaborativeGridChallenge: React.FC = () => {
   const isTargetReached = shadedCells.length === TARGET_CELLS;
 
   const handleSubmit = async () => {
+    const answer = `${currentPct}`;
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `grid_${Date.now()}`;
     try {
-      await submitTeamAnswer('alpha', {
+      const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'grid-collab-1',
-        answer: `${currentPct}`,
+        answer,
         submissionId,
       });
 
-      recordCompletedActivity({
+      const xpRes = await recordCompletedActivity({
         moduleId: 'fraction-grid',
+        activityId: 'grid-collab-1',
+        answer,
+        completionId: `xp_${submissionId}`,
         moduleTitle: 'Fraction Grid Game MIZO',
         activityName: 'Collaborative Grid Challenge: 75% Target',
-        score: isTargetReached ? 100 : 70,
-        maxScore: 100,
-        pointsEarned: isTargetReached ? 100 : 0,
         category: 'classroom',
       });
 
       setIsSubmitted(true);
-      toast.success(isTargetReached ? 'Team grid verified! +100 XP' : 'Grid submission recorded.');
+      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+      toast.success(xpRes.isCorrect ? `Team grid verified! +${awarded} XP` : 'Grid submission recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit grid.');
     }

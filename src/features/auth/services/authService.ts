@@ -958,7 +958,7 @@ export const signOutUser = async (): Promise<void> => {
       // Best-effort revocation; proceed to signOut
     }
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
     } catch {
       // Ignore network teardown errors on logout
     }

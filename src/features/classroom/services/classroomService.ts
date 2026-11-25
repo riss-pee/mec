@@ -432,7 +432,7 @@ export const submitTeamAnswer = async (
   teamId: TeamId,
   payload: { problemId: string; answer: string; submissionId?: string; sessionId?: string },
   participantId?: string
-): Promise<ClassroomSession> => {
+): Promise<ClassroomSession & { lastIsCorrect?: boolean; lastPointsAwarded?: number }> => {
   const resolvedSessionId = payload.sessionId || activeCloudSessionId || undefined;
   const resolvedTeamId = (isSupabaseConfigured && activeCloudTeamId) ? activeCloudTeamId : teamId;
   const resolvedProblemId = payload.problemId;
@@ -461,7 +461,11 @@ export const submitTeamAnswer = async (
     const updated = await getAuthoritativeSession(resolvedSessionId);
     if (updated) {
       broadcastSessionUpdate(updated);
-      return updated;
+      return {
+        ...updated,
+        lastIsCorrect: Boolean(data.isCorrect),
+        lastPointsAwarded: Number(data.pointsAwarded ?? 0),
+      };
     }
   }
 

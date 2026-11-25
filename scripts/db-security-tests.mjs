@@ -53,7 +53,7 @@ async function asRole(db, role, userId, fn, sessionId = null) {
       const claimsObj = {
         sub: userId,
         role,
-        app_metadata: sessionId ? { current_session_id: sessionId } : {},
+        ...(sessionId ? { session_id: sessionId } : {}),
       };
       await db.exec(`SELECT set_config('request.jwt.claim.sub', '${userId}', true);`);
       await db.exec(`SELECT set_config('request.jwt.claims', '${JSON.stringify(claimsObj)}', true);`);
@@ -178,6 +178,7 @@ async function main() {
     REVOKE ALL ON public.classroom_problems FROM anon, authenticated, public;
     REVOKE ALL ON public.classroom_session_problems FROM anon, authenticated, public;
     REVOKE ALL ON public.classroom_score_submissions FROM anon, authenticated, public;
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.xp_award_ledger FROM anon, authenticated, public;
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.admin_audit_logs FROM anon, authenticated, public;
     REVOKE ALL ON public.session_participants FROM anon;
     REVOKE ALL ON public.teams FROM anon;
@@ -580,6 +581,88 @@ async function main() {
         db.query(`SELECT public.submit_classroom_score('${modSess.sessionId}', '${j.participant.teamId}', '${probId}', '${ans}', 'sub-${modId}');`), sessTokB2)).rows[0].submit_classroom_score;
       assert(sc.success === true && sc.isCorrect === true && sc.pointsAwarded === 100, `Module ${modId} (${probId}) must score 100 in its own session`);
     }
+  });
+
+  // Test 25: Direct profile privileged column tampering blocked
+  await runTest('TEST-25', 'CRITICAL-02: Student cannot directly modify points, role, or status on profiles', async () => {
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () =>
+        db.query(`UPDATE public.profiles SET points = 99999 WHERE id = '${IDS.studentB}';`), sessTokB),
+      /Privileged profile and progress fields cannot be modified directly/i,
+      'Direct points update must be rejected'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () =>
+        db.query(`UPDATE public.profiles SET role = 'teacher' WHERE id = '${IDS.studentB}';`), sessTokB),
+      /Privileged profile and progress fields cannot be modified directly/i,
+      'Direct role escalation to teacher must be rejected'
+    );
+  });
+
+  // Test 26: Direct writes to learning_activity, xp_award_ledger, daily_activity, user_achievements blocked
+  await runTest('TEST-26', 'CRITICAL-02: Direct client writes to progress, XP ledger, and achievement tables rejected', async () => {
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () =>
+        db.query(`INSERT INTO public.learning_activity (user_id, module_id, module_title, activity_name, score, max_score, points_earned, category) VALUES ('${IDS.studentB}', 'fraction-zirna', 'F', 'Fake', 100, 100, 999, 'classroom');`), sessTokB),
+      /row-level security/i,
+      'Direct INSERT into learning_activity must be rejected'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () =>
+        db.query(`INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source) VALUES ('${IDS.studentB}', 'fake-xp', 'fraction-zirna', 'fraction-team-1', 200, 'activity');`), sessTokB),
+      /permission denied/i,
+      'Direct INSERT into xp_award_ledger must be denied'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentB, () =>
+        db.query(`INSERT INTO public.user_achievements (user_id, achievement_id, progress, is_unlocked) VALUES ('${IDS.studentB}', 'fraction-master', 5, true);`), sessTokB),
+      /row-level security/i,
+      'Direct INSERT into user_achievements must be rejected'
+    );
+  });
+
+  // Test 27: Server-authoritative record_learning_activity & replay/cross-module/suspension checks
+  await runTest('TEST-27', 'CRITICAL-02: record_learning_activity computes XP server-side, blocks replays & cross-module cheats', async () => {
+    const sTokB3 = (await db.query(`SELECT public.issue_student_session('student.b', '654321') AS res;`)).rows[0].res.sessionId;
+    const authSidB3 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.bind_student_auth_session('${sTokB3}', '${IDS.studentB}', '${authSidB3}');`));
+
+    // Wrong answer awards 0 XP
+    const wrongXp = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('fraction-zirna', 'fraction-team-1', '99:99', 'comp-wrong-1') AS res;`), authSidB3)).rows[0].res;
+    assert(wrongXp.success === true && wrongXp.isCorrect === false && wrongXp.xpAwarded === 0, 'Wrong answer must award 0 XP');
+
+    // Correct answer awards 100 XP & unlocks first-steps achievement
+    const okXp = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('fraction-zirna', 'fraction-team-1', '4:1', 'comp-ok-1') AS res;`), authSidB3)).rows[0].res;
+    assert(okXp.success === true && okXp.isCorrect === true && okXp.xpAwarded === 100, 'Correct answer must award 100 XP');
+
+    const ach = await db.query(`SELECT is_unlocked FROM public.user_achievements WHERE user_id = '${IDS.studentB}' AND achievement_id = 'first-steps';`);
+    assert(ach.rows[0]?.is_unlocked === true, 'Server should unlock first-steps achievement');
+
+    // Duplicate completion_id replay rejected
+    const replay = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('fraction-zirna', 'fraction-team-1', '4:1', 'comp-ok-1') AS res;`), authSidB3)).rows[0].res;
+    assert(replay.success === false && /Duplicate/i.test(replay.error), 'Replayed completion_id must be rejected');
+
+    // Cross-module activity rejected
+    const crossMod = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('optics-lab', 'fraction-team-1', '4:1', 'comp-cross-1') AS res;`), authSidB3)).rows[0].res;
+    assert(crossMod.success === false && /not registered for this module/i.test(crossMod.error), 'Cross-module activity must be rejected');
+  });
+
+  // Test 28: Non-admin cannot adjust XP; admin adjustment is audited
+  await runTest('TEST-28', 'CRITICAL-02: Non-admin cannot call admin_adjust_student_xp; admin adjustment writes ledger + audit', async () => {
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherActive, () =>
+        db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentB}', 50, 'Teacher bonus');`)),
+      /Administrative privileges required/i,
+      'Teacher must be rejected from admin_adjust_student_xp'
+    );
+    const adj = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentB}', 25, 'Verified Olympiad bonus') AS ok;`))).rows[0].ok;
+    assert(adj === true, 'Admin XP adjustment should succeed and log audit');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

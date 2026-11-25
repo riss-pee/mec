@@ -21,31 +21,29 @@ export const TeamSymmetryChallenge: React.FC = () => {
   };
 
   const handleVerify = async () => {
-    const sortedPlaced = [...rightPlaced].sort((a, b) => a - b);
-    const isCorrect =
-      rightPlaced.length === CORRECT_RIGHT_REFLECTION.length &&
-      CORRECT_RIGHT_REFLECTION.every((val) => rightPlaced.includes(val));
+    const answer = [...rightPlaced].sort((a, b) => a - b).join(',');
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sym_${Date.now()}`;
 
     try {
-      await submitTeamAnswer('alpha', {
+      const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'symmetry-team-1',
-        answer: sortedPlaced.join(','),
+        answer,
         submissionId,
       });
 
-      recordCompletedActivity({
+      const xpRes = await recordCompletedActivity({
         moduleId: 'symmetry-match',
+        activityId: 'symmetry-team-1',
+        answer,
+        completionId: `xp_${submissionId}`,
         moduleTitle: 'Symmetry Mirror Match',
         activityName: 'Team Symmetry Reflection: Level 14',
-        score: isCorrect ? 100 : 75,
-        maxScore: 100,
-        pointsEarned: isCorrect ? 100 : 0,
         category: 'classroom',
       });
 
       setIsSubmitted(true);
-      toast.success(isCorrect ? 'Team symmetry puzzle verified! +100 XP' : 'Symmetry submission recorded.');
+      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+      toast.success(xpRes.isCorrect ? `Team symmetry puzzle verified! +${awarded} XP` : 'Symmetry submission recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit symmetry puzzle.');
     }

@@ -27,14 +27,16 @@ async function runTest(id, title, fn) {
 async function main() {
   console.log('=== ZIRNA STEM STUDIO — Phase 1.1.2 Edge Function & Module Contract Tests ===\n');
 
-  // 1. Verify student-auth Edge Function integrates issue_student_session + JWT app_metadata binding
-  await runTest('EDGE-01', 'student-auth Edge Function binds sessionId into JWT app_metadata without exposing raw token', async () => {
+  // 1. Verify student-auth Edge Function binds native GoTrue session_id & checks all Auth errors
+  await runTest('EDGE-01', 'student-auth Edge Function binds native session_id and checks all Auth API errors', async () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/student-auth/index.ts'), 'utf8');
     assert(src.includes("rpc('issue_student_session'"), 'Must call issue_student_session RPC');
-    assert(src.includes("rpc('revoke_student_session'"), 'Must revoke student_session if JWT generation fails');
-    assert(src.includes('current_session_id: sessionId'), 'Must bind sessionId into JWT app_metadata');
+    assert(src.includes("rpc('bind_student_auth_session'"), 'Must call bind_student_auth_session RPC');
+    assert(src.includes('decodeJwtSessionId'), 'Must decode native session_id from verified JWT');
+    assert(src.includes('sessionData.user.id !== profile.id'), 'Must verify verifyOtp user identity matches profile');
+    assert(src.includes('getUserErr') && src.includes('createErr') && src.includes('updateErr'), 'Must check all Auth Admin errors');
+    assert(!src.includes('current_session_id'), 'Must NOT use mutable user-level app_metadata.current_session_id');
     assert(!src.includes('studentSessionToken'), 'Must not expose raw reusable studentSessionToken to browser');
-    assert(src.includes('SUPABASE_SERVICE_ROLE_KEY'), 'Uses server-side service role key');
   });
 
   // 2. Verify admin-delete-user Edge Function implements 2-phase recoverable workflow + Auth absence check
