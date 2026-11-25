@@ -19,6 +19,7 @@ interface AuthContextType {
   isTeacher: boolean;
   isStudent: boolean;
   isAdmin: boolean;
+  isPendingApproval: boolean;
   signIn: (creds: SignInCredentials) => Promise<UserProfile>;
   studentLogin: (creds: StudentLoginCredentials) => Promise<UserProfile>;
   submitTeacherRequest: (req: TeacherApplicationRequest) => Promise<TeacherApplication>;
@@ -180,11 +181,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsAuthModalOpen(false);
   };
 
-  const isAuthenticated = Boolean(user && !user.isGuest);
+  const isAuthenticated = Boolean(user && !user.isGuest && user.status === 'active');
   const isGuest = Boolean(user && user.isGuest);
-  const isTeacher = Boolean(user && user.role === 'teacher');
-  const isStudent = Boolean(user && user.role === 'student');
-  const isAdmin = Boolean(user && user.role === 'admin');
+  const isTeacher = Boolean(user && user.role === 'teacher' && user.status === 'active');
+  const isStudent = Boolean(user && user.role === 'student' && user.status === 'active');
+  const isAdmin = Boolean(user && user.role === 'admin' && user.status === 'active');
+  const isPendingApproval = Boolean(user && user.status === 'pending_approval');
 
   return (
     <AuthContext.Provider
@@ -196,6 +198,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isTeacher,
         isStudent,
         isAdmin,
+        isPendingApproval,
         signIn,
         studentLogin,
         submitTeacherRequest,

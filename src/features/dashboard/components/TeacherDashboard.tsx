@@ -72,36 +72,48 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
   };
 
-  const handleCreateSession = (e: React.FormEvent) => {
+  const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
     const mod = MODULES_REGISTRY.find((m) => m.id === selectedModuleId);
-    const newSession = createLiveSession({
-      title: sessionTitle,
-      moduleId: selectedModuleId,
-      moduleName: mod?.title || 'STEM Lab',
-      hostId: user?.id || 'teacher-01',
-      hostName: user?.displayName || 'Educator',
-      mode: selectedMode,
-      difficulty: selectedDifficulty,
-      durationMinutes,
-    });
-    setSession(newSession);
-    toast.success(`Live session created! Join Code: ${newSession.code}`);
+    try {
+      const newSession = await createLiveSession({
+        title: sessionTitle,
+        moduleId: selectedModuleId,
+        moduleName: mod?.title || 'STEM Lab',
+        hostId: user?.id || 'teacher-01',
+        hostName: user?.displayName || 'Educator',
+        mode: selectedMode,
+        difficulty: selectedDifficulty,
+        durationMinutes,
+      });
+      setSession(newSession);
+      toast.success(`Live session created! Join Code: ${newSession.code}`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to create session');
+    }
   };
 
-  const handleStartSession = () => {
+  const handleStartSession = async () => {
     if (!session) return;
-    const updated = updateSessionStatus('active');
-    setSession(updated);
-    toast.success('Live challenge started across all connected student devices!');
-    onSelectModule(session.moduleId);
+    try {
+      const updated = await updateSessionStatus('active', session.id);
+      setSession(updated);
+      toast.success('Live challenge started across all connected student devices!');
+      onSelectModule(session.moduleId);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to start session');
+    }
   };
 
-  const handleEndSession = () => {
+  const handleEndSession = async () => {
     if (!session) return;
-    const updated = updateSessionStatus('completed');
-    setSession(updated);
-    toast.info('Session ended. Results tallied for all teams.');
+    try {
+      const updated = await updateSessionStatus('completed', session.id);
+      setSession(updated);
+      toast.info('Session ended. Results tallied for all teams.');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to end session');
+    }
   };
 
   return (

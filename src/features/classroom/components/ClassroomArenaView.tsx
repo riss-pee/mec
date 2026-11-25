@@ -53,14 +53,14 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
     return unsubscribe;
   }, []);
 
-  const handleJoinSession = (e: React.FormEvent) => {
+  const handleJoinSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputCode.trim()) {
       toast.error('Please enter a classroom session code.');
       return;
     }
     try {
-      const updated = joinSessionWithCode(inputCode, {
+      const updated = await joinSessionWithCode(inputCode, {
         displayName: nickname.trim() || user?.displayName || 'Student',
         avatar: user?.avatar || '🚀',
         teamId: selectedTeam,

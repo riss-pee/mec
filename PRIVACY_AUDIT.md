@@ -1,87 +1,75 @@
-# Privacy & Data Minimization Audit — ZIRNA STEM STUDIO
+# Privacy & Statutory Compliance Assessment — ZIRNA STEM STUDIO
 
-**Audit Date:** November 2026 (Updated Phase 1 Remediation)  
-**Auditor:** Senior Software Architect, Security Engineer & Privacy Specialist  
-**Audited Target:** ZIRNA STEM STUDIO (`fraction-zirna-suite` / `riss-pee/mec`)  
+**Document ID:** SEC-PRIVACY-AUDIT-02  
+**Target Project:** ZIRNA STEM Studio (`fraction-zirna-suite` / `riss-pee/mec`)  
 **Target Branch:** `audit/phase-1`  
-**Statutory Benchmark:** Digital Personal Data Protection Act, 2023 (DPDP Act, India), Information Technology Act 2000 & 2021 Rules, and Global Children's Online Privacy Best Practices (COPPA).
+**Revision:** Phase 1.1 Compliance Classification Pass  
+**Date:** November 2026  
+**Auditor:** Application Security & Privacy Compliance Specialist  
+**Statutory Framework:** Digital Personal Data Protection Act, 2023 (DPDP Act, India), Information Technology Act 2000 & 2021 Rules.
 
 ---
 
-## 1. Executive Summary
+## 1. Executive Summary & Assessment Scope
 
-ZIRNA STEM STUDIO operates a dual-tier architecture designed to support both internet-connected school labs and offline rural educational environments in Mizoram, India. Following the Phase 1 architectural remediation, this audit evaluates the platform's data minimization principles, identity management, database persistence, children's privacy safeguards, and absence of commercial surveillance.
+This audit evaluates the data governance, child data protections, and statutory compliance posture of ZIRNA STEM Studio. Following Phase 1.1 architectural hardening, this assessment rigorously distinguishes between:
+1. **Implemented Technical Controls:** Code and database features currently operational in the repository.
+2. **Controls Requiring Staging / Deployment Verification:** Features whose operational effectiveness depends on live production/staging configuration.
+3. **Legal & Institutional Obligations:** Requirements necessitating organizational policy, school agreements, or formal legal counsel review.
+4. **Planned Roadmap Improvements:** Future compliance enhancements.
 
-**Key Findings:**
-1. **Zero-Email Student Provisioning:** Primary and middle school learners access the platform using teacher-provisioned usernames and PINs. No personal email addresses, phone numbers, or social identities are required for student accounts.
-2. **Authoritative Cloud Persistence (Supabase):** When configured in production, user profiles, classroom rosters, student progress records, and audit logs are securely stored in Supabase PostgreSQL, governed by Row-Level Security (RLS).
-3. **No Plaintext Credential Persistence:** Following Phase 1 remediation, temporary PINs are stripped from client profile caches and never stored in active browser session storage.
-4. **Zero Commercial Surveillance:** The platform contains zero third-party advertising SDKs, tracking pixels, or behavioral telemetry frameworks.
-5. **Data Subject Rights (DPDP Act 2023):** Built-in self-service erasure (`/data-deletion`) and an administrative privacy request workflow (`privacy_requests` ledger) guarantee access, export, and complete erasure rights.
-
----
-
-## 2. Personal Data Inventory & Collection Matrix
-
-| Category | Data Elements Collected | Purpose | Lawful Basis & Storage Location | Retention & Purge |
-|---|---|---|---|---|
-| **Student Learners** | Username, Display Name, School Name, Grade, Roll Number | Academic progress tracking, classroom participation, personalized feedback | Educational consent via school/teacher; stored in `public.profiles` | Retained for school academic term; deleted upon request or graduation |
-| **Student Credentials**| 6-digit Temporary PIN (hashed/secured) | Student sign-in without requiring email | School authentication; verified via server-side check | Rotated by teacher on demand; never exposed in public profile queries |
-| **Educators / Teachers** | Full Name, Official Email Address, School Affiliation, Designation | Classroom management, student provisioning, multiplayer hosting | Professional accreditation; stored in `public.profiles` & `public.teacher_applications` | Retained while active; deleted upon account cancellation |
-| **Administrators** | Official Email Address, Administrator Name, IP Address (audit logs) | Security oversight, audit compliance, platform governance | Legitimate interest & statutory duty; stored in `public.admin_audit_logs` | Immutable audit log retained for 1 year |
-| **Multiplayer State** | Ephemeral Display Name, Avatar, Team Selection, Challenge Answers | Live classroom arena gameplay and leaderboard display | Session coordination; stored in `public.classroom_sessions` | Auto-expired and archived after 24 hours |
-| **Guest Learners** | Ephemeral Nickname (e.g., `Guest_402`) | Anonymous demonstration and module exploration | No personal data; stored strictly in memory / local session | Cleared when browser session ends or cache is cleared |
+> [!IMPORTANT]
+> **Compliance Notice:** The application implements substantial technical privacy safeguards (zero-email student authentication, salted credential hashing, role-based database isolation, and privacy request tracking). However, full formal compliance under the Digital Personal Data Protection Act, 2023 (DPDP Act) requires organizational implementation, verifiable parental consent workflows, and institutional data fiduciary agreements that cannot be established through application source code alone.
 
 ---
 
-## 3. Storage Architecture: Cloud vs. Browser Sandbox
+## 2. Technical Control Implementation Status
 
-### 3.1 Production Mode (Supabase Configured)
-- **Database Engine:** PostgreSQL 15+ hosted on Supabase enterprise cloud.
-- **Row-Level Security (RLS):** Every table (`profiles`, `classrooms`, `classroom_sessions`, `admin_audit_logs`, `privacy_requests`) enforces strict row-level access control:
-  - Students can only access their own profile and classrooms they are enrolled in.
-  - Teachers can only manage classrooms and students they have provisioned.
-  - Administrators must pass `public.is_admin()` security-definer checks.
-- **Audit Logging:** All administrative operations (status changes, role assignments, data deletions) are recorded in the append-only `admin_audit_logs` ledger.
-
-### 3.2 Development / Offline Fallback Mode
-- Active only when `!isSupabaseConfigured && import.meta.env.DEV`.
-- Uses scoped browser `localStorage` keys (`zirna_auth_profile_v1`, `zirna_classrooms_dev_v1`).
-- Strictly isolated from production builds. Seeded demo accounts and mock fixtures are **never** injected into production bundles or live database environments.
+| Privacy Domain | Control Description | Classification | Implementation Evidence & Technical Boundary |
+|---|---|---|---|
+| **Student Data Minimization** | Zero-email student accounts; no phone numbers, home addresses, or social accounts collected | **Implemented Technical Control** | [STUDENT_AUTHENTICATION_DESIGN.md](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/STUDENT_AUTHENTICATION_DESIGN.md); `profiles` schema contains only username, grade, roll number, school name. |
+| **Credential Protection** | Salted Bcrypt hashing for student PINs; zero plaintext storage; zero client credential queries | **Implemented Technical Control** | `student_credentials` table with work factor 10; `REVOKE ALL` policy; server-side RPC `authenticate_student()`. |
+| **Local Cache Erasure** | One-click wiping of browser `localStorage` and active session tokens on shared school PCs | **Implemented Technical Control** | `src/components/legal/DataDeletionView.tsx`; purges local storage keys on demand. *Explicitly noted: wiping local browser cache does not delete cloud database records.* |
+| **Cloud Erasure & Subject Requests** | Database table tracking subject access, export, and deletion requests | **Implemented Technical Control** | `public.privacy_requests` table and admin management dashboard in `src/features/admin/services/adminService.ts`. |
+| **Ad Surveillance & Tracking** | Zero commercial advertising SDKs, zero third-party tracking pixels, zero behavioral analytics | **Implemented Technical Control** | Verified via dependency audit; zero ad-tech packages in `package.json`. |
+| **Child Data Consent (§9 DPDP Act)** | Verifiable parental consent verification mechanisms for minors under 18 | **Legal & Institutional Obligation** | **Requires Organizational Action:** In the pilot deployment, students are provisioned by school teachers acting *in loco parentis* under educational mandate. A formal verifiable parental consent gateway (e.g. DigiLocker / Aadhaar verification) requires government / MEC administrative deployment. |
+| **Data Retention & Auto-Expiry** | Defined retention schedules and automatic background purging of inactive student profiles | **Controls Requiring Staging Verification** | Multiplayer sessions expire via `ended_at` timestamps. Periodic background purging of inactive student profiles requires a scheduled Supabase `pg_cron` worker in the deployed staging environment. |
+| **Font Telemetry Elimination** | Complete removal of Google Fonts external CDN requests | **Planned Roadmap Improvement** | Currently, fonts (`SpaceGrotesk`, `Fraunces`, `JetBrainsMono`) contact `fonts.googleapis.com`. Self-hosting these font files in `/public/fonts` is scheduled for Phase 2 hardening to enable air-gapped deployments. |
 
 ---
 
-## 4. Children's Privacy Protections (DPDP Act 2023 §9 & COPPA)
+## 3. Detailed Data Flow Analysis: Local vs. Cloud Deletion
 
-ZIRNA STEM STUDIO serves school learners ranging from Grade 2 (elementary) through Grade 12 (secondary).
+A critical distinction must be maintained between browser-level cache deletion and cloud-level database erasure:
 
-1. **Processing of Children's Personal Data (§9 DPDP Act 2023):**
-   - **No Behavioral Profiling:** The platform does not track student browsing habits across websites or generate behavioral ad profiles.
-   - **No Targeted Advertisements:** ZIRNA contains zero advertisements or commercial sponsorship banners.
-   - **No Harmful Content:** All simulations are purely pedagogical STEM interactives (Fractions, Optics, Cartesian coordinates, Abacus).
-   - **Institutional / Teacher Consent:** Teachers provision student access within authorized school educational frameworks.
-2. **Shared Computer Lab Protections:**
-   - On shared school computer lab workstations, students can easily sign out via the top navigation dock.
-   - The platform provides a dedicated "Erase Stored Data" utility in the site footer (`DataDeletionView`), allowing teachers or lab proctors to wipe all locally cached state between classes with a single click.
+### 3.1 Local Browser Storage Deletion (`/#data-deletion`)
+- **Scope:** Restricted strictly to the local device and browser origin.
+- **Action:** Wipes `localStorage['zirna_auth_profile_v1']`, `localStorage['zirna_active_classroom_session_v1']`, and associated temporary cookies.
+- **Operational Reality:** Ideal for shared school computer labs where student shifts rotate every 45 minutes. It guarantees that the next student using the terminal cannot see previous challenge scores or resume the prior student's session.
+- **Limitation:** **Does NOT delete cloud records.** A student clicking "Erase Local Data" has not deleted their persistent account or progress records on Supabase.
 
----
-
-## 5. Subject Rights & Privacy Request Workflow
-
-In accordance with Chapter III of the DPDP Act 2023, ZIRNA provides accessible mechanisms for data subjects (or their parents/guardians):
-
-1. **Right to Access & Portability:**
-   - Students and teachers can export their learning achievements and challenge histories directly from the platform.
-2. **Right to Erasure & Data Deletion:**
-   - Dedicated portal route `/#data-deletion` allows instantaneous purging of local browser caches.
-   - Cloud deletion requests are logged to `public.privacy_requests` and processed within the statutory 30-day compliance window.
-3. **Parental Revocation:**
-   - Parents/guardians can request immediate account suspension or conversion to anonymous guest mode via the administrator support channel.
+### 3.2 Cloud Record Deletion (Subject Erasure Request)
+- **Scope:** Supabase PostgreSQL database tables (`profiles`, `student_credentials`, `learning_activity`, `user_achievements`).
+- **Action:** Requires submission of a deletion request logged to `public.privacy_requests` or an administrative account deletion via `adminService.deleteUserAccount(userId)`.
+- **Operational Reality:** Permanently cascades deletion across all relational tables, purging student credentials and progress history.
 
 ---
 
-## 6. Recommendations for Ongoing Governance
+## 4. Third-Party Network Endpoints Inventory
 
-1. **Self-Host Web Fonts (Hardening):** Download Google Fonts (`SpaceGrotesk`, `Fraunces`, `JetBrainsMono`) into `/public/fonts` to eliminate the external TCP/IP connection to Google's font CDN.
-2. **Periodic RLS Penetration Testing:** Annually review PostgreSQL Row-Level Security policies to ensure no permission regressions occur during feature additions.
-3. **Student PIN Expiry Policies:** Enforce periodic credential rotation for student accounts at the start of each academic year.
+| Service Provider | Destination Domain | Purpose | Data Handled |
+|---|---|---|---|
+| **Supabase (Cloud Persistence)** | `[project-ref].supabase.co` | Authentication, database operations, Realtime WebSockets | Encrypted user profile data, classroom scores, audit events |
+| **Google Fonts (Typography)** | `fonts.googleapis.com`, `fonts.gstatic.com` | Font styling binaries | Standard TCP/IP handshake (Client IP address, User-Agent) |
+| **Realtime WebSockets** | `wss://[project-ref].supabase.co` | Cross-device multiplayer synchronization | Ephemeral classroom game scores, participant status |
+
+---
+
+## 5. Organizational & Legal Action Checklist (Before Live Production Launch)
+
+Before ZIRNA STEM Studio can legally certify complete DPDP Act 2023 compliance, the following organizational steps must be completed:
+
+1. **School Data Processing Agreement (DPA):** The Mizoram Education Centre (MEC) / Directorate of School Education must execute formal data processing agreements with participating schools establishing the lawful basis for teacher-led student account provisioning.
+2. **Data Protection Officer (DPO) Appointment:** An official contact email and physical address for privacy inquiries must replace placeholder contact references in `ContactView.tsx` and platform settings.
+3. **Parental Notice Notices:** Distribute physical or SMS bilingual notices to parents explaining that digital STEM challenge progress is stored securely to support classroom learning.
+4. **Staging Penetration Test:** Verify RLS policy enforcement and lockout triggers against a dedicated staging Supabase environment prior to final sign-off.

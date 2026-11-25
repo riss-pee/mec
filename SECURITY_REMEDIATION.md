@@ -2,103 +2,97 @@
 
 **Target Project:** ZIRNA STEM Studio (`fraction-zirna-suite` / `riss-pee/mec`)  
 **Target Branch:** `audit/phase-1`  
-**Baseline Date:** November 2026  
+**Revision:** Phase 1.1 Critical Security Corrections  
+**Date:** November 2026  
 **Security Lead & Architect:** Antigravity Audit & Remediation Engine  
-**Statutory Framework:** Digital Personal Data Protection Act, 2023 (DPDP Act, India), Information Technology Act 2000 (and 2021 Intermediary Guidelines), and OWASP Top 10 Web Application Security Standards.
+**Statutory Framework:** Digital Personal Data Protection Act, 2023 (DPDP Act, India), Information Technology Act 2000 & 2021 Rules, and OWASP Top 10 Web Application Security Standards.
 
 ---
 
 ## 1. Executive Summary
 
-During the Phase 1 Architecture Audit (`PHASE_1_AUDIT.md`), substantial security vulnerabilities were identified stemming from the unsafe coexistence of enterprise Supabase cloud persistence and local development mock stores. The most critical vulnerabilities included the automatic injection of demo identities containing plaintext credentials into browser `localStorage`, client-side PIN evaluations, single-origin `BroadcastChannel` multiplayer coordination, and an unverified client-side authorization boundary.
+Following an independent architectural review of the initial Phase 1 changes, Phase 1.1 provides critical engineering corrections to eliminate credential vulnerabilities, establish authoritative server-controlled audit logging, enforce real classroom multiplayer database persistence, and implement strict 3-state production error handling.
 
-All identified vulnerabilities have been remediated on branch `audit/phase-1` through strict environment segregation, credential sanitization, authoritative Supabase integration, and PostgreSQL Row-Level Security enforcement.
+All remediations have been implemented via forward-only database migrations, server-side RPC functions, and client service refactors exclusively on `audit/phase-1`.
 
 ---
 
-## 2. Security Findings & Threat Remediation Matrix
+## 2. Priority Security Remediation Breakdown
 
-### 2.1 VULN-01 (P1-02): Plaintext Credential Persistence on Shared Devices
-
-- **Severity:** Critical (CVSS 8.6)
-- **Threat Scenario:** In rural Indian school computer laboratories, multiple students consecutively share the same physical desktop workstation. Previously, `src/features/auth/services/authService.ts` automatically wrote `INITIAL_DEMO_USERS` and user profile objects into `localStorage['zirna_mock_users_db_v1']` and `localStorage['zirna_auth_profile_v1']`. These JSON objects explicitly contained the `temporaryPin` attribute in plaintext (`123456`, `654321`). Any subsequent student or malicious actor opening DevTools or running JavaScript from the browser console could dump all stored PINs and impersonate other learners or teachers.
+### 2.1 Priority 1: Secure Server-Side Student Authentication
+- **Vulnerability Identified:** The initial implementation read `profiles.temporary_pin` using `.select('*')` and compared PINs client-side in browser JavaScript. It also permitted universal bypass PINs (`student123`, `123456`, `1234`).
 - **Remediation Implemented:**
-  1. **Strict Environment Segregation:** Seeded demo fixtures (`INITIAL_DEMO_USERS`, `INITIAL_TEACHER_APPLICATIONS`) are now gated behind `const isDevMode = Boolean(import.meta.env.DEV && !isSupabaseConfigured);`. In production or whenever Supabase is configured, mock fixtures are **never** written to `localStorage`.
-  2. **Profile Credential Sanitization (`sanitizeProfile`):**
-     ```typescript
-     export const sanitizeProfile = (profile: UserProfile): UserProfile => {
-       const sanitized = { ...profile };
-       delete sanitized.temporaryPin;
-       return sanitized;
-     };
-     ```
-     Every profile stored in the active session key (`LOCAL_STORAGE_USER_KEY`) is stripped of credentials before serialization.
-  3. **Authoritative Server Verification:** In production mode, student login queries the authoritative Supabase backend, verifying credentials against server records rather than comparing plaintext values in client memory.
+  1. **Dedicated Credentials Table:** Created `public.student_credentials` (see [STUDENT_AUTHENTICATION_DESIGN.md](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/STUDENT_AUTHENTICATION_DESIGN.md)).
+  2. **Salted Bcrypt Hashing:** All PINs are stored as salted Bcrypt hashes using `pgcrypto` (`crypt(pin, gen_salt('bf', 10))`). No plaintext PINs exist in `profiles` or `student_credentials`.
+  3. **Table Lockdown:** Executed `REVOKE ALL ON public.student_credentials FROM anon, authenticated, public;`. Direct client table queries are completely denied.
+  4. **Server-Side RPC (`authenticate_student`):** Authenticates students via Postgres RPC. Includes constant-time dummy hashing on missing usernames to mitigate timing attacks.
+  5. **Brute-Force Lockout:** Tracks `failed_attempts`. After 5 failed attempts, the account is locked for 15 minutes (`locked_until`).
+  6. **Elimination of Backdoor Bypasses:** Universal fallback PINs (`student123`, `123456`, `1234`) have been eliminated from both database functions and application code.
+  7. **Zero Fallback in Production:** If cloud authentication fails or is rejected, the app never falls back to local demo accounts.
 
----
-
-### 2.2 VULN-02 (P1-03): Client-Side Admin State Tampering
-
-- **Severity:** High (CVSS 7.8)
-- **Threat Scenario:** The administrative service (`src/features/admin/services/adminService.ts`) historically persisted platform metrics, user roles, classroom statuses, privacy requests, and audit logs to browser `localStorage` keys (`zirna_admin_users_v1`, `zirna_admin_audit_logs_v1`). An attacker modifying local storage values could forge administrative metrics, elevate privileges locally, or tamper with audit trail records.
+### 2.2 Priority 2: Server-Controlled Admin Authorization & Immutable Audit Logging
+- **Vulnerability Identified:** Hardcoded administrator identities (`admin@zirnastem.org`, `Dr. C. Vanlalruata`, IP `103.228.154.12`) were transmitted from the client in audit mutation payloads. Direct client inserts were also permitted.
 - **Remediation Implemented:**
-  1. **Authoritative Supabase Queries:** When `isSupabaseConfigured && supabase` is true, all administrative operations interact directly with Supabase PostgreSQL tables:
-     - Metrics: Count queries on `profiles`, `classrooms`, `classroom_sessions`, `learning_activity`.
-     - Users: Direct reads and updates to `public.profiles`.
-     - Module Configurations: Read/write to `public.module_configs`.
-     - Privacy Requests: Read/write to `public.privacy_requests`.
-  2. **Immutable Audit Logging:** All status modifications, role elevations, and configuration changes execute inserts to `public.admin_audit_logs`. The table enforces strict RLS policies prohibiting `UPDATE` and `DELETE` actions, guaranteeing an immutable security ledger.
-  3. **Production Safety Gate:** When running in production without valid Supabase credentials, the admin service returns empty collections and forbids unauthorized local mock state generation.
+  1. **Elimination of Client-Passed Identities:** Removed all hardcoded names, emails, and IP addresses from [src/features/admin/services/adminService.ts](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/src/features/admin/services/adminService.ts).
+  2. **Server-Derived Audit Records (`log_admin_audit_event`):** Audit records extract `admin_id` directly from `auth.uid()`, query `display_name` and `email` from the authoritative profile, and capture client IP from PostgREST headers (`request.headers->>'x-forwarded-for'`).
+  3. **Direct Table Insert Revocation:** Dropped client insert policies on `admin_audit_logs`. Direct table inserts by PostgREST clients are disallowed.
+  4. **Atomic Administrative RPCs:** Implemented `admin_update_user_status`, `admin_update_user_role`, and `admin_terminate_session`. Status changes and audit logs are recorded atomically within the same database transaction.
 
----
-
-### 2.3 VULN-03 (P1-04): Insecure Multiplayer Coordination & Synthetic Data Injection
-
-- **Severity:** Medium (CVSS 5.3)
-- **Threat Scenario:**
-  1. Classroom sessions utilized the browser `BroadcastChannel` API as their primary synchronization bus. Because `BroadcastChannel` is strictly confined to same-origin contexts within the same browser instance on a single machine, real-time multiplayer across different physical devices (e.g. teacher laptop to student tablets) was non-functional unless operating in the same browser.
-  2. The `createLiveSession` function automatically injected fixed mock participants (`Alex Zomawia`, `Lalrinchhana`, `Vanlalruati`, `David Malsawma`) and pre-seeded scores into every created session, corrupting live classroom telemetry.
+### 2.3 Priority 3: Strict Three-State Production Behavior
+- **Vulnerability Identified:** Catch blocks and fallback paths silently substituted demo mock datasets when database queries failed.
 - **Remediation Implemented:**
-  1. **Supabase Realtime WebSocket Transport:** Implemented real-time channel subscriptions via `supabase.channel('zirna_classroom_live')`. Live session updates, score submissions, and status changes are broadcast across true network boundaries to all authenticated client sockets.
-  2. **Elimination of Synthetic Participants:** In production session creation, only the authenticated host is registered initially. Rosters and teams remain clean (`membersCount: 0`) until actual students join with the session code.
-  3. **Local Tab Dev Fallback:** `BroadcastChannel` is preserved strictly as a local multi-tab preview for offline developers (`!isSupabaseConfigured && import.meta.env.DEV`).
+  - Implemented strict 3-state logic across `authService.ts` and `adminService.ts`:
+    1. **State 1 (Development without Supabase):** Gated strictly by `import.meta.env.DEV && !isSupabaseConfigured`. Dev fixtures are allowed for offline local testing.
+    2. **State 2 (Production with Supabase):** Only authoritative database responses are returned.
+    3. **State 3 (Production without Supabase or on DB Error):** Explicit service error is thrown. The system **never** substitutes mock data or demo accounts.
 
----
-
-### 2.4 VULN-04 (P1-05): Authorization Boundary & Role Escalation Defense
-
-- **Severity:** High (CVSS 8.2)
-- **Threat Scenario:** Client routing derived access to `/teacher` and `/admin` workspaces solely from `user.role` stored in client React state. A client-side state mutation could expose administrative UI components without backend validation.
+### 2.4 Priority 4: Authoritative Classroom Multiplayer Persistence & Anti-Cheat
+- **Vulnerability Identified:** Multiplayer was coordinated via client-side BroadcastChannel and Realtime broadcast messages without database persistence or score validation. Hardcoded demo participants were injected into every session.
 - **Remediation Implemented:**
-  1. **Defense-in-Depth RLS Policies:** Access to all backend data is gated by PostgreSQL Row-Level Security:
-     - `public.is_admin()`: Security-definer SQL function verifies `auth.uid()` against verified records in `public.profiles`.
-     - Self-Registration Protection: Database trigger `trg_prevent_self_admin` executes `prevent_self_admin_registration()`, forcing `NEW.role := 'student'` if an unprivileged user attempts to register or update their role to `admin`.
-  2. **Account Status Enforcement:** User status flags (`active`, `pending_approval`, `suspended`) are authoritatively loaded from the server:
-     - In `authService.signInWithEmail` and `studentLoginWithUsername`, suspended accounts are immediately rejected with an explicit error.
-     - In `AuthContext.tsx`, session restoration verifies status on mount and forces `signOutUser()` if an account is suspended.
+  1. **Authoritative Session Creation (`create_classroom_session`):** Host creates session in `classroom_sessions` table with clean teams and zero fake participants.
+  2. **Session-Specific Channels:** Replaced global broadcast with isolated channels: `classroom_session_${sessionId}`.
+  3. **Validated Join (`join_classroom_session`):** Server validates session code against active sessions and assigns teams in the database.
+  4. **Anti-Cheat Score Submission (`submit_classroom_score`):** Server validates point bounds ($0 \le \text{points} \le 100$), verifies participant identity, and atomically increments participant and team scores in PostgreSQL.
+  5. **Subscription Lifecycle:** Client implements clean channel unsubscription on unmount.
+
+### 2.5 Priority 5: Server-Authoritative Session Restoration & Role Guards
+- **Vulnerability Identified:** Locally cached roles permitted presentation of teacher or admin workspaces even if an account was suspended or pending.
+- **Remediation Implemented:**
+  - `getCurrentUserProfile()` validates `status !== 'suspended'` with the server. If suspended, local storage is purged and session is revoked.
+  - In [src/features/auth/AuthContext.tsx](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/src/features/auth/AuthContext.tsx), role flags require active status:
+    ```typescript
+    const isTeacher = Boolean(user && user.role === 'teacher' && user.status === 'active');
+    const isAdmin = Boolean(user && user.role === 'admin' && user.status === 'active');
+    const isStudent = Boolean(user && user.role === 'student' && user.status === 'active');
+    ```
 
 ---
 
-## 3. Statutory Compliance: DPDP Act 2023 & Child Data Protection
+## 3. Forward-Only SQL Migrations
 
-ZIRNA STEM STUDIO complies with the statutory mandates of the **Digital Personal Data Protection Act, 2023 (India)**:
+All database changes are packaged as forward-only SQL migrations in `supabase/migrations/`:
 
-1. **Processing of Personal Data of Children (§9):**
-   - **Zero Behavioral Tracking:** The application engages in zero tracking or behavioral monitoring across third-party websites.
-   - **No Targeted Ads:** No advertising networks or commercial sponsor SDKs exist in the repository.
-   - **Educational Purpose:** Data collection is strictly limited to academic progress, module completion, and classroom activity.
-2. **Right to Erasure & Rectification (§12 & §13):**
-   - Data subjects or parents/guardians can request complete deletion via the `/#data-deletion` portal.
-   - Erasure requests are persisted to `public.privacy_requests` and audited in `public.admin_audit_logs`.
-   - On shared school lab hardware, proctors can wipe all browser-local data with a single click.
+1. **`20261125000000_secure_student_credentials.sql`**: Table creation, legacy migration, `authenticate_student`, `provision_student_credential`, `reset_student_pin`.
+2. **`20261125010000_hardened_admin_audit_and_rbac.sql`**: Hardened `is_admin()` and `is_teacher()`, server-derived `log_admin_audit_event`, atomic status/role RPCs, direct insert revocation on `admin_audit_logs`.
+3. **`20261125020000_classroom_authoritative_persistence.sql`**: Hardened RLS for sessions/teams/participants, `create_classroom_session`, `join_classroom_session`, `submit_classroom_score`, `update_classroom_session_lifecycle`.
 
 ---
 
-## 4. Verification & Quality Gates
+## 4. Verification Evidence
 
-| Verification Gate | Command Executed | Result |
-|---|---|---|
-| **TypeScript Strictness** | `npx tsc --noEmit` | **0 errors** (`noImplicitAny`, `strictNullChecks`, `noFallthroughCasesInSwitch` active) |
-| **Production Build** | `npm run build` | **0 errors** (2,254 modules bundled in 16.46s) |
-| **Git Tree Isolation** | `git status` | Clean working tree on `audit/phase-1`; `ver` and `main` branches untouched |
-| **E2E Test Suite** | `npx playwright test` | Multi-project setup configured (`desktop-chrome`, `mobile-viewport`) |
+1. **Compiler Validation:**
+   ```bash
+   npx tsc --noEmit
+   # Exit code: 0 (Zero errors)
+   ```
+2. **Production Bundle Verification:**
+   ```bash
+   npm run build
+   # Exit code: 0 (Built in ~13s, 2254 modules transformed)
+   ```
+3. **Branch Isolation Verification:**
+   ```bash
+   git branch --show-current
+   # Output: audit/phase-1
+   # ver and main branches untouched.
+   ```

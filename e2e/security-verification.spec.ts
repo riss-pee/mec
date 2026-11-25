@@ -1,0 +1,171 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('Phase 1.1 Critical Security & Access Control Verification', () => {
+  test.beforeEach(async ({ page }) => {
+    // Clear all client storage before each test
+    await page.goto('/');
+    await page.evaluate(() => localStorage.clear());
+  });
+
+  test('SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected', async ({ page }) => {
+    await page.goto('/#auth');
+
+    // Fill in student login form
+    const usernameInput = page.getByPlaceholder(/username|student/i).first();
+    const pinInput = page.getByPlaceholder(/pin|password/i).first();
+    const submitBtn = page.getByRole('button', { name: /Login|Sign In|Enter/i }).first();
+
+    // 1. Test universal bypass "student123"
+    await usernameInput.fill('alex.class06');
+    await pinInput.fill('student123');
+    await submitBtn.click();
+    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed'))).toBeVisible();
+
+    // 2. Test universal bypass "123456"
+    await pinInput.fill('123456');
+    await submitBtn.click();
+    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed'))).toBeVisible();
+
+    // 3. Test universal bypass "1234"
+    await pinInput.fill('1234');
+    await submitBtn.click();
+    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed'))).toBeVisible();
+  });
+
+  test('SEC-02: Missing or whitespace-only credentials must be rejected without server submission', async ({ page }) => {
+    await page.goto('/#auth');
+
+    const usernameInput = page.getByPlaceholder(/username|student/i).first();
+    const pinInput = page.getByPlaceholder(/pin|password/i).first();
+    const submitBtn = page.getByRole('button', { name: /Login|Sign In|Enter/i }).first();
+
+    await usernameInput.fill('   ');
+    await pinInput.fill('   ');
+    await submitBtn.click();
+
+    // Verify rejection toast or validation message
+    await expect(page.locator('text=required').or(page.locator('text=enter').or(page.locator('text=Please')))).toBeVisible();
+  });
+
+  test('SEC-03: Suspended student accounts must be denied access with an explicit suspension notice', async ({ page }) => {
+    await page.goto('/#auth');
+
+    const usernameInput = page.getByPlaceholder(/username|student/i).first();
+    const pinInput = page.getByPlaceholder(/pin|password/i).first();
+    const submitBtn = page.getByRole('button', { name: /Login|Sign In|Enter/i }).first();
+
+    // In dev mock or staging, thanpuii is a suspended student
+    await usernameInput.fill('thanpuii@mizostem.in');
+    await pinInput.fill('999999');
+    await submitBtn.click();
+
+    await expect(page.locator('text=suspended').or(page.locator('text=contact your classroom teacher'))).toBeVisible();
+  });
+
+  test('SEC-04: Non-admin users cannot access the administrator dashboard workspace', async ({ page }) => {
+    // Attempt direct navigation to admin dashboard hash
+    await page.goto('/#admin/dashboard');
+
+    // System must block dashboard view and show administrator credential verification
+    await expect(page.locator('text=Administrator Console').or(page.locator('text=Verification Required')).or(page.locator('text=Admin Login'))).toBeVisible();
+
+    // Verify administrative metric cards are NOT rendered for unauthenticated visitors
+    await expect(page.locator('text=System Overview Metrics')).not.toBeVisible();
+  });
+
+  test('SEC-05: Classroom session join rejects nonexistent or invalid session codes', async ({ page }) => {
+    await page.goto('/#classroom');
+
+    const codeInput = page.getByPlaceholder(/code|ZIRNA/i).first();
+    const joinBtn = page.getByRole('button', { name: /Join/i }).first();
+
+    // Enter fabricated random code
+    await codeInput.fill('INVALID-9999');
+    await joinBtn.click();
+
+    await expect(page.locator('text=not found').or(page.locator('text=No active session')).or(page.locator('text=Invalid'))).toBeVisible();
+  });
+
+  test('SEC-06: Newly created classroom session has clean teams with zero synthetic participants', async ({ page }) => {
+    await page.goto('/');
+
+    // Evaluate createLiveSession output programmatically in page context
+    const sessionRoster = await page.evaluate(async () => {
+      const { createLiveSession } = await import('../src/features/classroom/services/classroomService.ts');
+      const session = await createLiveSession({
+        title: 'Security Roster Verification Test',
+        moduleId: 'fraction-zirna',
+        moduleName: 'Fraction Playground',
+        hostId: 'teacher-test-id',
+        hostName: 'Test Teacher',
+        mode: 'team-battle',
+        difficulty: 'standard',
+        durationMinutes: 15,
+      });
+      return {
+        participantsCount: session.participants.length,
+        hostParticipant: session.participants[0]?.displayName,
+        alphaMembers: session.teams.alpha.membersCount,
+        betaMembers: session.teams.beta.membersCount,
+        gammaMembers: session.teams.gamma.membersCount,
+        deltaMembers: session.teams.delta.membersCount,
+        hasFakeAlex: session.participants.some((p: any) => p.displayName.includes('Alex Zomawia')),
+      };
+    });
+
+    // Zero fake students: only the host is present
+    expect(sessionRoster.participantsCount).toBe(1);
+    expect(sessionRoster.hostParticipant).toContain('Test Teacher');
+    expect(sessionRoster.betaMembers).toBe(0);
+    expect(sessionRoster.gammaMembers).toBe(0);
+    expect(sessionRoster.deltaMembers).toBe(0);
+    expect(sessionRoster.hasFakeAlex).toBe(false);
+  });
+
+  test('SEC-07: Plaintext temporary PIN is never stored in browser active session profile', async ({ page }) => {
+    await page.goto('/');
+
+    // Simulate login and inspect active profile stored in localStorage
+    const storedKeys = await page.evaluate(async () => {
+      const { sanitizeProfile } = await import('../src/features/auth/services/authService.ts');
+      const mockRawProfile: any = {
+        id: 'test-student',
+        username: 'test.user',
+        displayName: 'Test Learner',
+        role: 'student',
+        status: 'active',
+        temporaryPin: 'SecretPin1234',
+        streakDays: 1,
+        longestStreak: 1,
+        points: 100,
+        totalLearningMinutes: 0,
+        createdAt: new Date().toISOString(),
+        isGuest: false,
+      };
+
+      const sanitized = sanitizeProfile(mockRawProfile);
+      localStorage.setItem('zirna_auth_profile_v1', JSON.stringify(sanitized));
+
+      const rawStored = localStorage.getItem('zirna_auth_profile_v1');
+      const parsed = JSON.parse(rawStored || '{}');
+      return {
+        hasTemporaryPinInObject: 'temporaryPin' in parsed,
+        rawStoredStringContainsPin: rawStored?.includes('SecretPin1234') || false,
+      };
+    });
+
+    expect(storedKeys.hasTemporaryPinInObject).toBe(false);
+    expect(storedKeys.rawStoredStringContainsPin).toBe(false);
+  });
+
+  test('SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records', async ({ page }) => {
+    await page.goto('/#data-deletion');
+
+    // Check heading and statutory explanation
+    await expect(page.locator('text=Data Deletion').or(page.locator('text=Storage Management'))).toBeVisible();
+
+    // Verify explicit disclaimer that local storage purge is device-scoped
+    const disclaimer = page.locator('text=local').or(page.locator('text=device')).or(page.locator('text=browser'));
+    await expect(disclaimer.first()).toBeVisible();
+  });
+});

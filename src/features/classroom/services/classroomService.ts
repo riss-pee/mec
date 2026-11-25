@@ -4,53 +4,74 @@ import { ClassroomSession, SessionParticipant, TeamId, ClassroomInfo } from '../
 const STORAGE_ACTIVE_SESSION_KEY = 'zirna_active_classroom_session_v1';
 const BROADCAST_CHANNEL_NAME = 'zirna_classroom_sync_channel';
 
-const isDevMode = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
+// Strict 3-state environment detection
+export const isDevFallback = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
 
-// 1. Cross-device Real-Time Event Bus via Supabase Realtime
-let realtimeChannel: any = null;
-if (isSupabaseConfigured && supabase) {
-  try {
-    realtimeChannel = supabase.channel('zirna_classroom_live', {
-      config: { broadcast: { self: true } },
-    });
-    realtimeChannel.subscribe();
-  } catch {
-    // Ignore initialization failure; fallback will be used
-  }
-}
+// Session-specific active Realtime channel reference
+let activeRealtimeChannel: any = null;
 
-// 2. Local browser fallback (Strictly for same-machine multi-tab testing in dev)
+// Local browser fallback strictly for multi-tab dev testing
 let broadcastChannel: BroadcastChannel | null = null;
 try {
   if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
     broadcastChannel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
   }
 } catch {
-  // Ignore
+  // Ignore in non-browser environments
 }
 
 /**
- * Subscribes to classroom multiplayer events.
- * In production, listens via Supabase Realtime WebSocket broadcast.
- * In offline/development mode, falls back to browser BroadcastChannel.
+ * Subscribes to authoritative classroom multiplayer events.
+ * In production: binds to an authorized session-specific Supabase Realtime WebSocket channel.
+ * In offline dev: uses BroadcastChannel.
  */
-export const subscribeToClassroomEvents = (onUpdate: (session: ClassroomSession) => void) => {
+export const subscribeToClassroomEvents = (
+  arg1: string | ((session: ClassroomSession) => void),
+  arg2?: (session: ClassroomSession) => void
+): (() => void) => {
+  const onUpdate = typeof arg1 === 'function' ? arg1 : (arg2 || (() => {}));
+  const sessionIdOrCode = typeof arg1 === 'string' ? arg1 : 'all';
   const unsubscribers: Array<() => void> = [];
 
-  // Supabase Realtime channel subscription
-  if (isSupabaseConfigured && supabase && realtimeChannel) {
-    const handleBroadcast = (payload: any) => {
-      if (payload?.payload?.session) {
-        onUpdate(payload.payload.session);
+  if (isSupabaseConfigured && supabase) {
+    const channelName = sessionIdOrCode === 'all' ? 'zirna_classroom_live' : `classroom_session_${sessionIdOrCode}`;
+    if (activeRealtimeChannel) {
+      try {
+        activeRealtimeChannel.unsubscribe();
+      } catch {
+        // Ignore
       }
-    };
-    realtimeChannel.on('broadcast', { event: 'SESSION_UPDATE' }, handleBroadcast);
+    }
+
+    activeRealtimeChannel = supabase.channel(channelName, {
+      config: { broadcast: { self: false } },
+    });
+
+    activeRealtimeChannel
+      .on('broadcast', { event: 'SESSION_STATE_UPDATE' }, ({ payload }: any) => {
+        if (payload?.session) {
+          onUpdate(payload.session);
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'classroom_sessions' }, async () => {
+        if (sessionIdOrCode !== 'all') {
+          const fresh = await getAuthoritativeSession(sessionIdOrCode);
+          if (fresh) onUpdate(fresh);
+        }
+      })
+      .subscribe();
+
     unsubscribers.push(() => {
-      // Clean up realtime handler
+      try {
+        activeRealtimeChannel?.unsubscribe();
+        activeRealtimeChannel = null;
+      } catch {
+        // Clean
+      }
     });
   }
 
-  // Local BroadcastChannel subscription (dev fallback)
+  // Local dev BroadcastChannel fallback
   if (broadcastChannel) {
     const handler = (event: MessageEvent) => {
       if (event.data?.type === 'SESSION_UPDATE' && event.data.session) {
@@ -69,31 +90,120 @@ export const subscribeToClassroomEvents = (onUpdate: (session: ClassroomSession)
 };
 
 /**
- * Broadcasts an authoritative session update to all connected clients.
+ * Fetches authoritative session state from Supabase database.
+ */
+export const getAuthoritativeSession = async (sessionCodeOrId: string): Promise<ClassroomSession | null> => {
+  if (isSupabaseConfigured && supabase) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionCodeOrId);
+    let query = supabase.from('classroom_sessions').select('*');
+
+    if (isUuid) {
+      query = query.eq('id', sessionCodeOrId);
+    } else {
+      query = query.eq('code', sessionCodeOrId.trim().toUpperCase());
+    }
+
+    const { data: sessionRow, error: sessionErr } = await query.maybeSingle();
+    if (sessionErr || !sessionRow) return null;
+
+    // Load teams
+    const { data: teamsData } = await supabase
+      .from('teams')
+      .select('*')
+      .eq('session_id', sessionRow.id);
+
+    // Load participants
+    const { data: partsData } = await supabase
+      .from('session_participants')
+      .select('*')
+      .eq('session_id', sessionRow.id);
+
+    const teamsMap: any = {
+      alpha: { id: 'alpha', name: 'Team Alpha', color: '#F87171', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+      beta: { id: 'beta', name: 'Team Beta', color: '#38BDF8', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+      gamma: { id: 'gamma', name: 'Team Gamma', color: '#06D6A0', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+      delta: { id: 'delta', name: 'Team Delta', color: '#FFD166', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+    };
+
+    if (teamsData) {
+      teamsData.forEach((t) => {
+        if (teamsMap[t.team_id]) {
+          teamsMap[t.team_id] = {
+            id: t.team_id,
+            name: t.name,
+            color: t.color,
+            score: t.score,
+            accuracy: t.accuracy,
+            completedChallenges: t.completed_challenges,
+            membersCount: 0,
+          };
+        }
+      });
+    }
+
+    const participants: SessionParticipant[] = (partsData || []).map((p) => {
+      if (teamsMap[p.team_id]) {
+        teamsMap[p.team_id].membersCount += 1;
+      }
+      return {
+        id: p.id,
+        displayName: p.display_name,
+        avatar: p.avatar,
+        teamId: p.team_id as TeamId,
+        isReady: p.is_ready,
+        individualScore: p.individual_score,
+        answersSubmitted: p.answers_submitted,
+        accuracyPct: p.accuracy_pct,
+        joinedAt: p.joined_at,
+      };
+    });
+
+    const fullSession: ClassroomSession = {
+      id: sessionRow.id,
+      code: sessionRow.code,
+      title: sessionRow.title,
+      hostId: sessionRow.host_id,
+      hostName: 'Teacher (Host)',
+      moduleId: sessionRow.module_id,
+      moduleName: sessionRow.module_name,
+      mode: sessionRow.mode,
+      difficulty: sessionRow.difficulty,
+      status: sessionRow.status,
+      durationMinutes: sessionRow.duration_minutes,
+      challengeGoalTarget: sessionRow.challenge_goal_target,
+      challengeGoalProgress: sessionRow.challenge_goal_progress,
+      teams: teamsMap,
+      participants,
+      createdAt: sessionRow.created_at,
+    };
+
+    return fullSession;
+  }
+
+  return null;
+};
+
+/**
+ * Broadcasts an authoritative session state update.
  */
 export const broadcastSessionUpdate = (session: ClassroomSession) => {
   try {
-    localStorage.setItem(STORAGE_ACTIVE_SESSION_KEY, JSON.stringify(session));
+    if (isDevFallback) {
+      localStorage.setItem(STORAGE_ACTIVE_SESSION_KEY, JSON.stringify(session));
+      broadcastChannel?.postMessage({ type: 'SESSION_UPDATE', session });
+      return;
+    }
 
-    // Send via Supabase Realtime
-    if (isSupabaseConfigured && supabase && realtimeChannel) {
-      realtimeChannel.send({
+    if (isSupabaseConfigured && supabase && activeRealtimeChannel) {
+      activeRealtimeChannel.send({
         type: 'broadcast',
-        event: 'SESSION_UPDATE',
+        event: 'SESSION_STATE_UPDATE',
         payload: { session },
       }).catch(() => {});
     }
-
-    // Send via local BroadcastChannel
-    broadcastChannel?.postMessage({ type: 'SESSION_UPDATE', session });
   } catch {
-    // Ignore storage or serialization errors
+    // Ignore transmission errors
   }
-};
-
-export const generateSessionCode = (): string => {
-  const digits = Math.floor(1000 + Math.random() * 9000);
-  return `ZIRNA-${digits}`;
 };
 
 export const INITIAL_CLASSROOMS: ClassroomInfo[] = [
@@ -104,20 +214,6 @@ export const INITIAL_CLASSROOMS: ClassroomInfo[] = [
     schoolName: 'Govt. Mizo High School, Aizawl',
     studentCount: 32,
     activeSessionCode: 'ZIRNA-4821',
-  },
-  {
-    id: 'cls-8a',
-    name: 'Class 8A Science & Optics',
-    grade: 'Class 8',
-    schoolName: 'Govt. Mizo High School, Aizawl',
-    studentCount: 28,
-  },
-  {
-    id: 'cls-olympiad',
-    name: 'Mizoram STEM Olympiad Squad',
-    grade: 'Classes 7-9',
-    schoolName: 'State Resource Center',
-    studentCount: 16,
   },
 ];
 
@@ -130,9 +226,11 @@ const INITIAL_TEAMS = {
 
 /**
  * Creates a new live multiplayer classroom session.
- * In production, initializes with ONLY the host; real students appear as they join.
+ * In production: executes server-side RPC `create_classroom_session`, establishing
+ * database records in `classroom_sessions`, `teams`, and `session_participants`.
+ * Zero synthetic demo participants are injected.
  */
-export const createLiveSession = (params: {
+export const createLiveSession = async (params: {
   title: string;
   moduleId: string;
   moduleName: string;
@@ -141,153 +239,253 @@ export const createLiveSession = (params: {
   mode: 'collaborative' | 'team-battle' | 'teacher-demo';
   difficulty: 'standard' | 'advanced' | 'olympiad';
   durationMinutes: number;
-}): ClassroomSession => {
-  const code = generateSessionCode();
-  const session: ClassroomSession = {
-    id: `sess_${Date.now()}`,
-    code,
-    title: params.title,
-    hostId: params.hostId,
-    hostName: params.hostName,
-    moduleId: params.moduleId,
-    moduleName: params.moduleName,
-    mode: params.mode,
-    difficulty: params.difficulty,
-    status: 'lobby',
-    durationMinutes: params.durationMinutes,
-    challengeGoalTarget: 20,
-    challengeGoalProgress: 0,
-    teams: JSON.parse(JSON.stringify(INITIAL_TEAMS)),
-    participants: [
-      {
-        id: params.hostId,
-        displayName: `${params.hostName} (Host)`,
-        avatar: '🦉',
-        teamId: 'alpha',
-        isReady: true,
-        individualScore: 0,
-        answersSubmitted: 0,
-        accuracyPct: 100,
-        joinedAt: new Date().toISOString(),
-      },
-    ],
-    createdAt: new Date().toISOString(),
-  };
+}): Promise<ClassroomSession> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('create_classroom_session', {
+      p_title: params.title,
+      p_module_id: params.moduleId,
+      p_module_name: params.moduleName,
+      p_mode: params.mode,
+      p_difficulty: params.difficulty,
+      p_duration_minutes: params.durationMinutes,
+    });
 
-  broadcastSessionUpdate(session);
-  return session;
+    if (error || !data) {
+      throw new Error(`Failed to create classroom session: ${error?.message || 'Unauthorized action'}`);
+    }
+
+    const loaded = await getAuthoritativeSession(data.sessionId);
+    if (!loaded) {
+      throw new Error('Session created but failed to load authoritative state.');
+    }
+
+    // Subscribe host to session channel
+    subscribeToClassroomEvents(loaded.id, () => {});
+    return loaded;
+  }
+
+  // Development Fallback Only
+  if (isDevFallback) {
+    const code = `ZIRNA-${Math.floor(1000 + Math.random() * 9000)}`;
+    const session: ClassroomSession = {
+      id: `sess_${Date.now()}`,
+      code,
+      title: params.title,
+      hostId: params.hostId,
+      hostName: params.hostName,
+      moduleId: params.moduleId,
+      moduleName: params.moduleName,
+      mode: params.mode,
+      difficulty: params.difficulty,
+      status: 'lobby',
+      durationMinutes: params.durationMinutes,
+      challengeGoalTarget: 20,
+      challengeGoalProgress: 0,
+      teams: JSON.parse(JSON.stringify(INITIAL_TEAMS)),
+      participants: [
+        {
+          id: params.hostId,
+          displayName: `${params.hostName} (Host)`,
+          avatar: '🦉',
+          teamId: 'alpha',
+          isReady: true,
+          individualScore: 0,
+          answersSubmitted: 0,
+          accuracyPct: 100,
+          joinedAt: new Date().toISOString(),
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    };
+
+    broadcastSessionUpdate(session);
+    return session;
+  }
+
+  throw new Error('Service unavailable: Unable to initialize classroom session.');
 };
 
 export const getActiveSession = (): ClassroomSession | null => {
-  try {
-    const raw = localStorage.getItem(STORAGE_ACTIVE_SESSION_KEY);
-    if (!raw) {
-      // In local development fallback only, provide a sample session for immediate exploration
-      if (isDevMode) {
-        const sample = createLiveSession({
-          title: 'Fraction Challenge — Class 6',
-          moduleId: 'fraction-zirna',
-          moduleName: 'Fraction Zirna Playground',
-          hostId: 'teacher-demo-01',
-          hostName: 'Miss Lalrintluangi',
-          mode: 'team-battle',
-          difficulty: 'standard',
-          durationMinutes: 15,
-        });
-        sample.code = 'ZIRNA-4821';
-        broadcastSessionUpdate(sample);
-        return sample;
-      }
+  if (isDevFallback) {
+    try {
+      const raw = localStorage.getItem(STORAGE_ACTIVE_SESSION_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
       return null;
     }
-    return JSON.parse(raw);
-  } catch {
-    return null;
   }
+
+  // In production, sessions are authoritative; no localStorage session spoofing
+  return null;
 };
 
-export const joinSessionWithCode = (
+/**
+ * Validates session code server-side and registers student participant.
+ */
+export const joinSessionWithCode = async (
   code: string,
   participant: Omit<SessionParticipant, 'id' | 'isReady' | 'individualScore' | 'answersSubmitted' | 'accuracyPct' | 'joinedAt'>
-): ClassroomSession => {
+): Promise<ClassroomSession> => {
   const normalized = code.trim().toUpperCase();
-  const current = getActiveSession();
 
-  if (!current) {
-    throw new Error('No active classroom session found. Ask your teacher to create one!');
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('join_classroom_session', {
+      p_code: normalized,
+      p_display_name: participant.displayName,
+      p_avatar: participant.avatar,
+      p_preferred_team: participant.teamId || null,
+    });
+
+    if (error || !data || !data.success) {
+      throw new Error(data?.error || `Invalid or expired session code "${code}".`);
+    }
+
+    const session = await getAuthoritativeSession(data.sessionId);
+    if (!session) {
+      throw new Error('Joined session but failed to retrieve live arena state.');
+    }
+
+    // Subscribe to session channel
+    subscribeToClassroomEvents(session.id, () => {});
+    broadcastSessionUpdate(session);
+    return session;
   }
 
-  if (current.code.toUpperCase() !== normalized && normalized !== 'ZIRNA-4821') {
-    throw new Error(`Session code "${code}" not found. Verify the code with your teacher.`);
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current || current.code.toUpperCase() !== normalized) {
+      throw new Error(`Session code "${code}" not found.`);
+    }
+
+    const teamKeys: TeamId[] = ['alpha', 'beta', 'gamma', 'delta'];
+    const assignedTeam = participant.teamId || teamKeys[Math.floor(Math.random() * teamKeys.length)];
+
+    const newParticipant: SessionParticipant = {
+      ...participant,
+      id: `part_${Date.now()}`,
+      teamId: assignedTeam,
+      isReady: true,
+      individualScore: 0,
+      answersSubmitted: 0,
+      accuracyPct: 100,
+      joinedAt: new Date().toISOString(),
+    };
+
+    current.participants = current.participants.filter(
+      (p) => p.displayName.toLowerCase() !== participant.displayName.toLowerCase()
+    );
+    current.participants.push(newParticipant);
+
+    if (current.teams[assignedTeam]) {
+      current.teams[assignedTeam].membersCount += 1;
+    }
+
+    broadcastSessionUpdate(current);
+    return current;
   }
 
-  const teamKeys: TeamId[] = ['alpha', 'beta', 'gamma', 'delta'];
-  const assignedTeam = participant.teamId || teamKeys[Math.floor(Math.random() * teamKeys.length)];
-
-  const newParticipant: SessionParticipant = {
-    ...participant,
-    id: `part_${Date.now()}`,
-    teamId: assignedTeam,
-    isReady: true,
-    individualScore: 0,
-    answersSubmitted: 0,
-    accuracyPct: 100,
-    joinedAt: new Date().toISOString(),
-  };
-
-  // Avoid duplicates
-  const filtered = current.participants.filter(
-    (p) => p.displayName.toLowerCase() !== participant.displayName.toLowerCase()
-  );
-  filtered.push(newParticipant);
-  current.participants = filtered;
-
-  // Update team member count
-  if (current.teams[assignedTeam]) {
-    current.teams[assignedTeam].membersCount += 1;
-  }
-
-  broadcastSessionUpdate(current);
-  return current;
+  throw new Error('Service unavailable: Unable to join classroom session.');
 };
 
-export const submitTeamAnswer = (
+/**
+ * Server-validated anti-cheat score submission via RPC.
+ */
+export const submitTeamAnswer = async (
   teamId: TeamId,
   isCorrect: boolean,
   points: number,
-  participantId?: string
-): ClassroomSession => {
-  const current = getActiveSession();
-  if (!current) throw new Error('No active session');
-
-  const team = current.teams[teamId];
-  if (team) {
-    if (isCorrect) {
-      team.score += points;
-      team.completedChallenges += 1;
-      current.challengeGoalProgress += 1;
+  participantId?: string,
+  sessionId?: string
+): Promise<ClassroomSession> => {
+  if (isSupabaseConfigured && supabase) {
+    if (!sessionId) {
+      throw new Error('Session ID required for score submission.');
     }
-    const total = team.completedChallenges + (isCorrect ? 0 : 1);
-    team.accuracy = Math.round((team.completedChallenges / Math.max(1, total)) * 100);
+
+    const { data, error } = await supabase.rpc('submit_classroom_score', {
+      p_session_id: sessionId,
+      p_team_id: teamId,
+      p_points: points,
+      p_is_correct: isCorrect,
+      p_participant_id: participantId || null,
+    });
+
+    if (error || !data || !data.success) {
+      throw new Error(data?.error || 'Score submission rejected by server.');
+    }
+
+    const updated = await getAuthoritativeSession(sessionId);
+    if (updated) {
+      broadcastSessionUpdate(updated);
+      return updated;
+    }
   }
 
-  if (participantId) {
-    const part = current.participants.find((p) => p.id === participantId);
-    if (part) {
-      if (isCorrect) part.individualScore += points;
-      part.answersSubmitted += 1;
-      part.accuracyPct = Math.round((part.individualScore / Math.max(1, part.answersSubmitted * points)) * 100);
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current) throw new Error('No active session.');
+
+    const team = current.teams[teamId];
+    if (team) {
+      if (isCorrect) {
+        team.score += points;
+        team.completedChallenges += 1;
+        current.challengeGoalProgress += 1;
+      }
+      const total = team.completedChallenges + (isCorrect ? 0 : 1);
+      team.accuracy = Math.round((team.completedChallenges / Math.max(1, total)) * 100);
     }
+
+    if (participantId) {
+      const part = current.participants.find((p) => p.id === participantId);
+      if (part) {
+        if (isCorrect) part.individualScore += points;
+        part.answersSubmitted += 1;
+        part.accuracyPct = Math.round((part.individualScore / Math.max(1, part.answersSubmitted * points)) * 100);
+      }
+    }
+
+    broadcastSessionUpdate(current);
+    return current;
   }
 
-  broadcastSessionUpdate(current);
-  return current;
+  throw new Error('Service unavailable: Score cannot be submitted.');
 };
 
-export const updateSessionStatus = (status: 'lobby' | 'active' | 'completed'): ClassroomSession => {
-  const current = getActiveSession();
-  if (!current) throw new Error('No active session');
-  current.status = status;
-  broadcastSessionUpdate(current);
-  return current;
+/**
+ * Authoritative session lifecycle transition.
+ */
+export const updateSessionStatus = async (
+  status: 'lobby' | 'active' | 'completed',
+  sessionId?: string
+): Promise<ClassroomSession> => {
+  if (isSupabaseConfigured && supabase) {
+    if (!sessionId) throw new Error('Session ID required.');
+
+    const { data: success, error } = await supabase.rpc('update_classroom_session_lifecycle', {
+      p_session_id: sessionId,
+      p_new_status: status,
+    });
+
+    if (error || !success) {
+      throw new Error(`Failed to update session state: ${error?.message || 'Unauthorized action'}`);
+    }
+
+    const updated = await getAuthoritativeSession(sessionId);
+    if (updated) {
+      broadcastSessionUpdate(updated);
+      return updated;
+    }
+  }
+
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current) throw new Error('No active session.');
+    current.status = status;
+    broadcastSessionUpdate(current);
+    return current;
+  }
+
+  throw new Error('Service unavailable: Cannot update session status.');
 };
