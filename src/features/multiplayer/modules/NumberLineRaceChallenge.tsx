@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Car, Flag, ArrowRight } from 'lucide-react';
-import { submitTeamAnswer } from '../../classroom/services/classroomService';
+import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
 import { recordCompletedActivity } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
@@ -11,12 +11,14 @@ export const NumberLineRaceChallenge: React.FC = () => {
   const handleFinishRace = async () => {
     const answer = `${currentPosition}`;
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `numline_${Date.now()}`;
+    const activeSessionId = getActiveCloudSessionId();
 
     try {
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'numline-race-1',
         answer,
         submissionId,
+        sessionId: activeSessionId || undefined,
       });
 
       const xpRes = await recordCompletedActivity({
@@ -24,6 +26,8 @@ export const NumberLineRaceChallenge: React.FC = () => {
         activityId: 'numline-race-1',
         answer,
         completionId: `xp_${submissionId}`,
+        mode: 'classroom',
+        sessionId: activeSessionId || undefined,
         moduleTitle: 'Number Line Cruiser',
         activityName: 'Signed Integer Team Race: -3 + 8 - 4 = +1',
         category: 'classroom',

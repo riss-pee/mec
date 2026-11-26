@@ -234,6 +234,7 @@ export interface RecordActivityRequest {
   activityId: string;
   answer: string;
   completionId: string;
+  mode?: 'solo' | 'classroom';
   attemptId?: string;
   sessionId?: string | null;
   moduleTitle?: string;
@@ -246,17 +247,20 @@ export interface RecordActivityResult {
   isCorrect: boolean;
   xpAwarded: number;
   totalPoints?: number;
+  mode?: 'solo' | 'classroom';
 }
 
 export const issueLearningAttempt = async (
   moduleId: string,
   activityId: string,
+  mode: 'solo' | 'classroom',
   sessionId?: string | null
-): Promise<{ attemptId: string; expiresAt: string; attemptNumber: number }> => {
+): Promise<{ attemptId: string; expiresAt: string; attemptNumber: number; maxAttempts?: number; mode: 'solo' | 'classroom' }> => {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('issue_learning_attempt', {
       p_module_id: moduleId,
       p_activity_id: activityId,
+      p_mode: mode,
       p_session_id: sessionId || null,
     });
 
@@ -268,6 +272,8 @@ export const issueLearningAttempt = async (
       attemptId: data.attemptId,
       expiresAt: data.expiresAt,
       attemptNumber: Number(data.attemptNumber ?? 1),
+      maxAttempts: typeof data.maxAttempts === 'number' ? data.maxAttempts : undefined,
+      mode: (data.mode || mode) as 'solo' | 'classroom',
     };
   }
 
@@ -276,6 +282,8 @@ export const issueLearningAttempt = async (
       attemptId: `dev_att_${Date.now()}`,
       expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
       attemptNumber: 1,
+      maxAttempts: 3,
+      mode,
     };
   }
 
@@ -292,9 +300,11 @@ export const recordCompletedActivity = async (
 ): Promise<RecordActivityResult> => {
   if (isSupabaseConfigured && supabase) {
     const resolvedSessionId = req.sessionId !== undefined ? req.sessionId : getActiveCloudSessionId();
+    const resolvedMode: 'solo' | 'classroom' = req.mode || (resolvedSessionId ? 'classroom' : 'solo');
+
     const attemptId =
       req.attemptId ||
-      (await issueLearningAttempt(req.moduleId, req.activityId, resolvedSessionId)).attemptId;
+      (await issueLearningAttempt(req.moduleId, req.activityId, resolvedMode, resolvedSessionId)).attemptId;
 
     const { data, error } = await supabase.rpc('record_learning_activity', {
       p_attempt_id: attemptId,
@@ -315,7 +325,7 @@ export const recordCompletedActivity = async (
       maxScore: 100,
       pointsEarned: data.xpAwarded ?? 0,
       timestamp: new Date().toISOString(),
-      category: req.category || 'classroom',
+      category: req.category || (resolvedMode === 'classroom' ? 'classroom' : 'fractions'),
     };
 
     return {
@@ -323,6 +333,7 @@ export const recordCompletedActivity = async (
       isCorrect: Boolean(data.isCorrect),
       xpAwarded: Number(data.xpAwarded ?? 0),
       totalPoints: typeof data.totalPoints === 'number' ? data.totalPoints : undefined,
+      mode: data.mode || resolvedMode,
     };
   }
 
@@ -388,12 +399,13 @@ export const fetchAuthoritativeProgress = async (): Promise<{
     };
   }
 
-  const [{ data: catalog }, { data: unlocked }, { data: acts }, { data: daily }, { data: prof }] = await Promise.all([
+  const [{ data: catalog }, { data: unlocked }, { data: acts }, { data: daily }, { data: prof }, { data: summary }] = await Promise.all([
     supabase.from('achievements').select('*'),
     supabase.from('user_achievements').select('*').eq('user_id', user.id),
     supabase.from('learning_activity').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(50),
     supabase.from('daily_activity').select('*').eq('user_id', user.id).order('activity_date', { ascending: false }).limit(7),
-    supabase.from('profiles').select('points').eq('id', user.id).maybeSingle(),
+    supabase.from('profiles').select('points, total_learning_minutes').eq('id', user.id).maybeSingle(),
+    supabase.rpc('get_student_progress_summary'),
   ]);
 
   const unlockedMap = new Map((unlocked || []).map((u: any) => [u.achievement_id, u]));
@@ -445,6 +457,26 @@ export const fetchAuthoritativeProgress = async (): Promise<{
     weeklyMinutes.push(row?.minutes_spent || 0);
   }
 
+  // Authoritative calculations: only count activities where score > 0 as completed
+  const completedFromLogs = activityLogs.filter((a) => a.score > 0).length;
+  const attemptedFromLogs = activityLogs.length;
+
+  const totalChallengesCompleted = summary?.success && typeof summary.totalChallengesCompleted === 'number'
+    ? summary.totalChallengesCompleted
+    : completedFromLogs;
+  const totalChallengesAttempted = summary?.success && typeof summary.totalChallengesAttempted === 'number'
+    ? summary.totalChallengesAttempted
+    : attemptedFromLogs;
+  const totalChallengesFailed = summary?.success && typeof summary.totalChallengesFailed === 'number'
+    ? summary.totalChallengesFailed
+    : (totalChallengesAttempted - totalChallengesCompleted);
+  const totalPoints = summary?.success && typeof summary.totalPoints === 'number'
+    ? summary.totalPoints
+    : (prof?.points ?? 0);
+  const estimatedLearningMinutes = summary?.success && typeof summary.estimatedLearningMinutes === 'number'
+    ? summary.estimatedLearningMinutes
+    : (totalChallengesCompleted * 5);
+
   return {
     achievements,
     activityLogs,
@@ -452,8 +484,12 @@ export const fetchAuthoritativeProgress = async (): Promise<{
     analytics: {
       subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 },
       weeklyMinutes,
-      totalChallengesCompleted: activityLogs.length,
-      totalPoints: prof?.points || 0,
+      totalChallengesAttempted,
+      totalChallengesCompleted,
+      totalChallengesFailed,
+      totalPoints,
+      estimatedLearningMinutes,
+      isEstimatedTime: true,
     },
   };
 };

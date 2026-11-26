@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Crosshair, Target, ShieldCheck } from 'lucide-react';
-import { submitTeamAnswer } from '../../classroom/services/classroomService';
+import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
 import { recordCompletedActivity } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
@@ -12,12 +12,14 @@ export const CoordinateDefenseChallenge: React.FC = () => {
   const handleFireDefense = async () => {
     const answer = `${targetX},${targetY}`;
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `coord_${Date.now()}`;
+    const activeSessionId = getActiveCloudSessionId();
 
     try {
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'coord-def-1',
         answer,
         submissionId,
+        sessionId: activeSessionId || undefined,
       });
 
       const xpRes = await recordCompletedActivity({
@@ -25,6 +27,8 @@ export const CoordinateDefenseChallenge: React.FC = () => {
         activityId: 'coord-def-1',
         answer,
         completionId: `xp_${submissionId}`,
+        mode: 'classroom',
+        sessionId: activeSessionId || undefined,
         moduleTitle: 'Coordinate Cannon Defense',
         activityName: 'Quadrant II Artillery Defense Target (-4, +6)',
         category: 'classroom',

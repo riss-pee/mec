@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Trophy, Sparkles, ArrowRight } from 'lucide-react';
-import { submitTeamAnswer } from '../../classroom/services/classroomService';
+import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
 import { recordCompletedActivity } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
@@ -14,12 +14,14 @@ export const AbacusRelayChallenge: React.FC = () => {
   const handleCompleteRelay = async () => {
     const answer = `${userHundred * 100 + userTen * 10 + userUnit}`;
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `abacus_${Date.now()}`;
+    const activeSessionId = getActiveCloudSessionId();
 
     try {
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'abacus-relay-1',
         answer,
         submissionId,
+        sessionId: activeSessionId || undefined,
       });
 
       const xpRes = await recordCompletedActivity({
@@ -27,6 +29,8 @@ export const AbacusRelayChallenge: React.FC = () => {
         activityId: 'abacus-relay-1',
         answer,
         completionId: `xp_${submissionId}`,
+        mode: 'classroom',
+        sessionId: activeSessionId || undefined,
         moduleTitle: 'Interactive Abacus Studio',
         activityName: 'Abacus Relay: 348 + 275 = 623',
         category: 'classroom',

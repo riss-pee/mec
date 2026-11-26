@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Atom, Sparkles, Sun } from 'lucide-react';
-import { submitTeamAnswer } from '../../classroom/services/classroomService';
+import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
 import { recordCompletedActivity } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
@@ -11,12 +11,14 @@ export const OpticsPredictionChallenge: React.FC = () => {
 
   const handleRevealSimulation = async () => {
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `optics_${Date.now()}`;
+    const activeSessionId = getActiveCloudSessionId();
 
     try {
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'optics-pred-1',
         answer: prediction,
         submissionId,
+        sessionId: activeSessionId || undefined,
       });
 
       const xpRes = await recordCompletedActivity({
@@ -24,6 +26,8 @@ export const OpticsPredictionChallenge: React.FC = () => {
         activityId: 'optics-pred-1',
         answer: prediction,
         completionId: `xp_${submissionId}`,
+        mode: 'classroom',
+        sessionId: activeSessionId || undefined,
         moduleTitle: 'Ray Tracing Optics Lab',
         activityName: 'Scientific Ray Prediction: Lens Formula 1/f = 1/v - 1/u',
         category: 'physics',

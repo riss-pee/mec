@@ -146,17 +146,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
                 <div className="flex items-center justify-center gap-1 text-emerald-600 font-black text-base sm:text-lg">
                   <Trophy className="w-4 h-4" />
-                  <span>{user?.points || 1240}</span>
+                  <span>{analytics.totalPoints || user?.points || 0}</span>
                 </div>
-                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Total XP</div>
+                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Authoritative XP</div>
               </div>
 
-              <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
+              <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center" title="Estimated time calculated from completed STEM challenges (5 min per completion)">
                 <div className="flex items-center justify-center gap-1 text-blue-600 font-black text-base sm:text-lg">
                   <Clock className="w-4 h-4" />
-                  <span>{Math.round((user?.totalLearningMinutes || 195) / 60)}h</span>
+                  <span>{Math.round((analytics.estimatedLearningMinutes || user?.totalLearningMinutes || 0) / 60)}h</span>
                 </div>
-                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">STEM Time</div>
+                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">STEM Time*</div>
               </div>
 
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">

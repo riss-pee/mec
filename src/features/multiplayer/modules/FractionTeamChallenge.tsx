@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Trophy, Users, Check, ArrowRight, Sparkles, MessageSquare } from 'lucide-react';
-import { submitTeamAnswer } from '../../classroom/services/classroomService';
+import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
 import { recordCompletedActivity } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
@@ -19,11 +19,14 @@ export const FractionTeamChallenge: React.FC<FractionTeamChallengeProps> = ({ on
     e.preventDefault();
     const answer = `${slices}:${selectedSlices}`;
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `frac_${Date.now()}`;
+    const activeSessionId = getActiveCloudSessionId();
+
     try {
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'fraction-team-1',
         answer,
         submissionId,
+        sessionId: activeSessionId || undefined,
       });
 
       const xpRes = await recordCompletedActivity({
@@ -31,6 +34,8 @@ export const FractionTeamChallenge: React.FC<FractionTeamChallengeProps> = ({ on
         activityId: 'fraction-team-1',
         answer,
         completionId: `xp_${submissionId}`,
+        mode: 'classroom',
+        sessionId: activeSessionId || undefined,
         moduleTitle: 'Fraction Zirna Playground',
         activityName: 'Classroom Pizza Relay: 1/4 Equal Division',
         category: 'classroom',

@@ -49,6 +49,10 @@ export interface StudentAnalytics {
     physics: number;
   };
   weeklyMinutes: number[];
+  totalChallengesAttempted?: number;
   totalChallengesCompleted: number;
+  totalChallengesFailed?: number;
   totalPoints: number;
+  estimatedLearningMinutes?: number;
+  isEstimatedTime?: boolean;
 }

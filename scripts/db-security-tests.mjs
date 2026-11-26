@@ -41,7 +41,7 @@ async function runTest(id, title, fn) {
     console.log(`  [PASS] ${id}: ${title}`);
   } catch (err) {
     failed++;
-    console.error(`  [FAIL] ${id}: ${title}\n         -> ${err.message}`);
+    console.error(`  [FAIL] ${id}: ${title}\n         -> ${err.stack || err.message}`);
   }
 }
 
@@ -655,7 +655,7 @@ async function main() {
 
     // 1. Incorrect answer: 0 XP, does NOT increment daily_activity.challenges_count or minutes_spent
     const attWrong = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
     assert(attWrong.success === true && attWrong.attemptId, 'Should issue server attempt');
 
     const wrongRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
@@ -667,37 +667,37 @@ async function main() {
 
     // 2. Cross-student attempt submission rejected
     const crossStu = (await asRole(db, 'authenticated', IDS.studentA, () =>
-      db.query(`SELECT public.record_learning_activity('${attWrong.attemptId}', '4:1', 'comp-cross-stu') AS res;`), sA.authSid)).rows[0].res;
+      db.query(`SELECT public.record_learning_activity('${attWrong.attemptId}', '2:1', 'comp-cross-stu') AS res;`), sA.authSid)).rows[0].res;
     assert(crossStu.success === false && /another student/i.test(crossStu.error), 'Cross-student attempt must be rejected');
 
     // 3. Forged attempt ID rejected
     const forgedAtt = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('${crypto.randomUUID()}', '4:1', 'comp-forged') AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.record_learning_activity('${crypto.randomUUID()}', '2:1', 'comp-forged') AS res;`), sB.authSid)).rows[0].res;
     assert(forgedAtt.success === false && /not found/i.test(forgedAtt.error), 'Forged attempt ID must be rejected');
 
     // 4. Correct completion awards 100 XP once; replay with NEW completion_id rejected
     const attOk = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
     const okRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('${attOk.attemptId}', '4:1', 'comp-ok-1') AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.record_learning_activity('${attOk.attemptId}', '2:1', 'comp-ok-1') AS res;`), sB.authSid)).rows[0].res;
     assert(okRes.success === true && okRes.isCorrect === true && okRes.xpAwarded === 100, 'Correct answer must award 100 XP');
 
     // Duplicate same attempt rejected
     const dupAtt = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('${attOk.attemptId}', '4:1', 'comp-ok-2') AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.record_learning_activity('${attOk.attemptId}', '2:1', 'comp-ok-2') AS res;`), sB.authSid)).rows[0].res;
     assert(dupAtt.success === false && /no longer active/i.test(dupAtt.error), 'Duplicate attempt submission must be rejected');
 
     // Requesting a fresh attempt for already-completed activity rejected (anti-replay)
     const replayIss = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
     assert(replayIss.success === false && /already completed/i.test(replayIss.error), 'Cannot issue new rewardable attempt after completion');
 
     // 5. Expired attempt rejected
     const attExp = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-pred-1', NULL) AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
     await db.exec(`UPDATE public.student_activity_attempts SET expires_at = now() - INTERVAL '1 minute' WHERE id = '${attExp.attemptId}';`);
     const expRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
-      db.query(`SELECT public.record_learning_activity('${attExp.attemptId}', '30', 'comp-exp') AS res;`), sB.authSid)).rows[0].res;
+      db.query(`SELECT public.record_learning_activity('${attExp.attemptId}', '20', 'comp-exp') AS res;`), sB.authSid)).rows[0].res;
     assert(expRes.success === false && /expired/i.test(expRes.error), 'Expired attempt must be rejected');
   });
 
@@ -745,6 +745,281 @@ async function main() {
     const p = privs.rows[0];
     assert(p.anon_issue === false && p.auth_issue === false && p.svc_issue === true, 'issue_student_session must be service_role only');
     assert(p.anon_auth === false && p.auth_bind === false && p.svc_bind === true, 'authenticate_student and bind_student_auth_session must be service_role only');
+  });
+
+  // ==============================================================================
+  // PHASE 1.1.2.3.2 EXTENDED VERIFICATION TESTS
+  // ==============================================================================
+
+  // Test 30: CRITICAL-01 Explicit Activity Mode Enforcement (solo vs classroom contract)
+  await runTest('TEST-CA-01', 'CRITICAL-01: Explicit activity mode parameter validation and mutual exclusion', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+
+    // 1. Invalid mode string rejected
+    const badMode = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'invalid-mode', NULL) AS res;`), sB.authSid)).rows[0].res;
+    assert(badMode.success === false && /must be either "solo" or "classroom"/i.test(badMode.error), 'Invalid mode string must be rejected');
+
+    // 2. Classroom-only activity requested with solo mode rejected
+    const classInSolo = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
+    assert(classInSolo.success === false && /only be taken in a classroom session/i.test(classInSolo.error), 'Classroom-only activity in solo mode must be rejected');
+
+    // 3. Solo activity requested with classroom mode rejected
+    const soloInClass = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'classroom', '${IDS.classroomA}') AS res;`), sB.authSid)).rows[0].res;
+    assert(soloInClass.success === false && /only be taken in solo mode/i.test(soloInClass.error), 'Solo-only activity in classroom mode must be rejected');
+
+    // 4. Solo activity in solo mode with session ID rejected
+    const soloWithSess = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', '${IDS.classroomA}') AS res;`), sB.authSid)).rows[0].res;
+    assert(soloWithSess.success === false && /cannot accept a classroom session ID/i.test(soloWithSess.error), 'Solo mode with session ID must be rejected');
+
+    // 5. Valid solo request succeeds and sets attempt mode to 'solo'
+    const soloRes = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('symmetry-match', 'symmetry-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
+    assert(soloRes.success === true && soloRes.attemptId && soloRes.mode === 'solo', 'Valid solo request must succeed and tag mode');
+  });
+
+  // Test 31: CRITICAL-02 Session-Specific Attempt Limit Precedence (session limit = 1 vs global limit = 3)
+  await runTest('TEST-AL-01', 'CRITICAL-02: Session-specific attempt limit (max_attempts = 1) overrides global default (3)', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // Create active classroom session properly
+    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Session Limit 1', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`);
+      const s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+
+    // Student A joins session
+    await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu A', '🚀', 'alpha');`), sA.authSid);
+
+    // Set session problem with max_attempts = 1
+    await db.exec(`
+      UPDATE public.classroom_session_problems
+      SET max_attempts = 1
+      WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'fraction-team-1';
+    `);
+
+    // 1st attempt must succeed
+    const a1 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessRes.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(a1.success === true && a1.attemptNumber === 1 && a1.maxAttempts === 1, '1st attempt must have maxAttempts = 1');
+
+    // Fail 1st attempt
+    await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.record_learning_activity('${a1.attemptId}', 'bad-1', 'comp-al-1');`), sA.authSid);
+
+    // 2nd attempt must be immediately rejected under session limit of 1
+    const a2 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessRes.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(a2.success === false && /Maximum attempt limit reached/i.test(a2.error), '2nd attempt must be rejected under session limit of 1');
+  });
+
+  // Test 32: CRITICAL-02 & CRITICAL-03 Session Revalidation at Completion Time
+  await runTest('TEST-AL-02', 'CRITICAL-02: Completion revalidates session status, student membership, and assignment', async () => {
+    await asRole(db, 'service_role', null, () =>
+      db.exec(`
+        UPDATE public.student_credentials
+        SET failed_attempts = 0, locked_until = NULL
+        WHERE student_id = '${IDS.studentC}';
+      `));
+
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+
+    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Session Rev', 'optics-lab', 'Optics', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`);
+      const s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+
+    await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu C', '💎', 'alpha');`), sC.authSid);
+
+    // Issue attempt while session is active
+    const attRes = await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-pred-1', 'classroom', '${sessRes.sessionId}') AS res;`), sC.authSid);
+    const att = attRes.rows[0].res;
+    assert(att && att.success === true && att.attemptId, `Attempt must be issued, got: ${JSON.stringify(att)}`);
+
+    // Close session before completion (as teacher host)
+    await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.update_classroom_session_lifecycle('${sessRes.sessionId}', 'completed');`));
+
+    // Submitting against closed session must be rejected
+    const closeRes = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '30', 'comp-rev-1') AS res;`), sC.authSid)).rows[0].res;
+    assert(closeRes.success === false && /no longer active/i.test(closeRes.error), 'Completion after session closure must be rejected');
+  });
+
+  // Test 33: HIGH-01 & HIGH-02 Authoritative Progress Metrics Disentanglement & Time Integrity
+  await runTest('TEST-PM-01', 'HIGH-01 & HIGH-02: Authoritative progress summary disentangles attempted vs completed and bounds time', async () => {
+    const sD = await issueBoundSession('student.d', '444444', IDS.studentD);
+
+    // Student D performs 1 incorrect attempt and 1 correct attempt
+    const att1 = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`), sD.authSid)).rows[0].res;
+    await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.record_learning_activity('${att1.attemptId}', 'wrong', 'comp-pm-1');`), sD.authSid);
+
+    const att2 = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`), sD.authSid)).rows[0].res;
+    await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.record_learning_activity('${att2.attemptId}', '2:1', 'comp-pm-2');`), sD.authSid);
+
+    // Call get_student_progress_summary()
+    const summary = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.get_student_progress_summary() AS res;`), sD.authSid)).rows[0].res;
+
+    assert(summary.success === true, 'get_student_progress_summary must succeed');
+    assert(summary.totalChallengesAttempted === 2, `Attempted must be 2, got ${summary.totalChallengesAttempted}`);
+    assert(summary.totalChallengesCompleted === 1, `Completed must be 1, got ${summary.totalChallengesCompleted}`);
+    assert(summary.totalChallengesFailed === 1, `Failed must be 1, got ${summary.totalChallengesFailed}`);
+    assert(summary.totalPoints === 100, `Total XP must be 100 from ledger, got ${summary.totalPoints}`);
+    assert(summary.estimatedLearningMinutes === 5, `Estimated learning minutes must be 5 (1 completion * 5), got ${summary.estimatedLearningMinutes}`);
+    assert(summary.isEstimated === true, 'Progress summary must flag time as estimated');
+  });
+
+  // Test 34: Explicit Activity Mode Contract Validation & Tamper Resistance
+  await runTest('TEST-EM-01', 'Explicit mode validation and rejection of invalid or forged mode parameters', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // 1. Invalid mode string
+    const inv = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'co-op', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(inv.success === false && /must be either "solo" or "classroom"/i.test(inv.error), 'Invalid mode string must be rejected');
+
+    // 2. Solo mode with session ID supplied must be rejected
+    const soloWithSess = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', '00000000-0000-0000-0000-000000000001') AS res;`), sA.authSid)).rows[0].res;
+    assert(soloWithSess.success === false && /Solo mode cannot accept a classroom session ID/i.test(soloWithSess.error), 'Solo with session ID must be rejected');
+
+    // 3. Solo activity requested in classroom mode must be rejected
+    const soloInClass = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'classroom', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(soloInClass.success === false && /can only be taken in solo mode/i.test(soloInClass.error), 'Solo-only activity requested in classroom mode must be rejected');
+
+    // 4. Classroom activity without session ID must be rejected
+    const classNoSess = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(classNoSess.success === false && /Classroom mode requires an active classroom session ID/i.test(classNoSess.error), 'Classroom without session ID must be rejected');
+  });
+
+  // Test 35: Revalidation at Completion — Problem Unassigned from Session
+  await runTest('TEST-EM-02', 'Completion revalidation: Removing activity from session rejects completion', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+
+    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Unassign Sess', 'number-line-cruiser', 'Numline', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+
+    await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu B', '🚀', 'beta');`), sB.authSid);
+
+    // Issue attempt while problem is assigned
+    const att = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('number-line-cruiser', 'numline-race-1', 'classroom', '${sessRes.sessionId}') AS res;`), sB.authSid)).rows[0].res;
+    assert(att.success === true, `Attempt issuance must succeed, got: ${JSON.stringify(att)}`);
+
+    // Host unassigns problem from session
+    await db.exec(`DELETE FROM public.classroom_session_problems WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'numline-race-1';`);
+
+    // Attempt completion must be rejected because problem is no longer assigned
+    const comp = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '3/4', 'comp-em-02') AS res;`), sB.authSid)).rows[0].res;
+    assert(comp.success === false && /no longer assigned/i.test(comp.error), 'Completion of unassigned problem must be rejected');
+  });
+
+  // Test 36: Revalidation at Completion — Student Removed from Session
+  await runTest('TEST-EM-03', 'Completion revalidation: Student removed from participants rejects completion', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Removal Sess', 'abacus-math', 'Abacus', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+
+    await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu A', '⭐', 'alpha');`), sA.authSid);
+
+    const att = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('abacus-math', 'abacus-relay-1', 'classroom', '${sessRes.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(att.success === true, `Attempt issuance must succeed, got: ${JSON.stringify(att)}`);
+
+    // Remove student from session participants
+    await db.exec(`DELETE FROM public.session_participants WHERE session_id = '${sessRes.sessionId}' AND user_id = '${IDS.studentA}';`);
+
+    // Completion must be rejected
+    const comp = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '42', 'comp-em-03') AS res;`), sA.authSid)).rows[0].res;
+    assert(comp.success === false && /no longer an active participant/i.test(comp.error), 'Completion by removed student must be rejected');
+  });
+
+  // Test 37: Dynamic Attempt Limit Reduction
+  await runTest('TEST-EM-04', 'Dynamic attempt limit reduction: Lowering session limit blocks further attempts', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+
+    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Dyn Limit Sess', 'fraction-grid', 'Grid', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+
+    // Start with max_attempts = 2
+    await db.exec(`UPDATE public.classroom_session_problems SET max_attempts = 2 WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'grid-collab-1';`);
+
+    await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu B', '🎨', 'alpha');`), sB.authSid);
+
+    // Issue attempt 1
+    const att1 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'classroom', '${sessRes.sessionId}') AS res;`), sB.authSid)).rows[0].res;
+    assert(att1.success === true && att1.attemptNumber === 1 && att1.maxAttempts === 2, 'Attempt 1 issued with limit 2');
+
+    // Fail attempt 1
+    await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${att1.attemptId}', 'incorrect', 'comp-em-04-1');`), sB.authSid);
+
+    // Teacher lowers max_attempts to 1
+    await db.exec(`UPDATE public.classroom_session_problems SET max_attempts = 1 WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'grid-collab-1';`);
+
+    // Request attempt 2 — must now be rejected because count (1) >= new limit (1)
+    const att2 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'classroom', '${sessRes.sessionId}') AS res;`), sB.authSid)).rows[0].res;
+    assert(att2.success === false && /Maximum attempt limit reached/i.test(att2.error), 'Attempt 2 must be rejected after limit reduced to 1');
+  });
+
+  // Test 38: Fallback to Global max_attempts When Session max_attempts is NULL
+  await runTest('TEST-EM-05', 'Fallback to global max_attempts when session max_attempts is NULL', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Fallback Limit Sess', 'symmetry-match', 'Symmetry', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+
+    // Explicitly set session max_attempts to NULL
+    await db.exec(`UPDATE public.classroom_session_problems SET max_attempts = NULL WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'symmetry-team-1';`);
+
+    await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu A', '⚡', 'alpha');`), sA.authSid);
+
+    const att = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('symmetry-match', 'symmetry-team-1', 'classroom', '${sessRes.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(att.success === true, `Attempt must be issued, got: ${JSON.stringify(att)}`);
+    assert(att.maxAttempts === 3, `Must fallback to global max_attempts (3), got: ${att.maxAttempts}`);
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

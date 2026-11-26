@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Trophy, Target, ArrowRight } from 'lucide-react';
-import { submitTeamAnswer } from '../../classroom/services/classroomService';
+import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
 import { recordCompletedActivity } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
@@ -26,11 +26,14 @@ export const CollaborativeGridChallenge: React.FC = () => {
   const handleSubmit = async () => {
     const answer = `${currentPct}`;
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `grid_${Date.now()}`;
+    const activeSessionId = getActiveCloudSessionId();
+
     try {
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'grid-collab-1',
         answer,
         submissionId,
+        sessionId: activeSessionId || undefined,
       });
 
       const xpRes = await recordCompletedActivity({
@@ -38,6 +41,8 @@ export const CollaborativeGridChallenge: React.FC = () => {
         activityId: 'grid-collab-1',
         answer,
         completionId: `xp_${submissionId}`,
+        mode: 'classroom',
+        sessionId: activeSessionId || undefined,
         moduleTitle: 'Fraction Grid Game MIZO',
         activityName: 'Collaborative Grid Challenge: 75% Target',
         category: 'classroom',
