@@ -2145,57 +2145,117 @@ async function main() {
     await db.exec(`DROP INDEX IF EXISTS public.test_ex01_force_unique;`);
   });
 
+async function createMigrationTestDb(upToFile = null) {
+  const testDb = new PGlite({ extensions: { uuid_ossp } });
+  await testDb.exec(`
+    DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    DO $$ BEGIN CREATE ROLE service_role NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+    CREATE SCHEMA IF NOT EXISTS auth;
+    CREATE TABLE IF NOT EXISTS auth.users (
+      id UUID PRIMARY KEY,
+      email TEXT,
+      raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );
+    CREATE OR REPLACE FUNCTION auth.uid() RETURNS UUID AS $$
+      SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid;
+    $$ LANGUAGE sql STABLE;
+    CREATE OR REPLACE FUNCTION auth.role() RETURNS TEXT AS $$
+      SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::json->>'role', current_user);
+    $$ LANGUAGE sql STABLE;
+
+    CREATE SCHEMA IF NOT EXISTS realtime;
+    CREATE TABLE IF NOT EXISTS realtime.messages (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      topic TEXT NOT NULL,
+      payload JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );
+    CREATE OR REPLACE FUNCTION realtime.topic() RETURNS TEXT AS $$
+      SELECT NULLIF(current_setting('realtime.topic', true), '');
+    $$ LANGUAGE sql STABLE;
+
+    GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
+    GRANT USAGE ON SCHEMA realtime TO authenticated, service_role;
+  `);
+
+  await testDb.exec(`
+    CREATE OR REPLACE FUNCTION public.gen_salt(type text, iter int DEFAULT 10) RETURNS text AS $$
+      SELECT '$2a$10$' || substr(md5(random()::text || clock_timestamp()::text), 1, 22);
+    $$ LANGUAGE sql;
+    CREATE OR REPLACE FUNCTION public.crypt(password text, salt text) RETURNS text AS $$
+      SELECT substr(salt, 1, 29) || substr(md5(substr(salt, 1, 29) || ':' || password), 1, 31);
+    $$ LANGUAGE sql IMMUTABLE;
+    CREATE OR REPLACE FUNCTION public.gen_random_bytes(len int) RETURNS bytea AS $$
+      SELECT decode(substr(md5(random()::text || clock_timestamp()::text) || md5(random()::text), 1, len * 2), 'hex');
+    $$ LANGUAGE sql;
+    CREATE OR REPLACE FUNCTION public.digest(data text, algo text) RETURNS bytea AS $$
+      SELECT decode(md5(data) || md5(reverse(data)), 'hex');
+    $$ LANGUAGE sql IMMUTABLE;
+  `);
+
+  const migrationFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+  for (const file of migrationFiles) {
+    if (upToFile && file >= upToFile) break;
+    let sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
+    sql = sql.replace(/CREATE EXTENSION IF NOT EXISTS "pgcrypto";/gi, '-- pgcrypto shim active');
+    if (file === '20261113010000_admin_platform_management.sql') {
+      await testDb.exec(`ALTER TYPE public.user_role_type ADD VALUE IF NOT EXISTS 'admin';`);
+      await testDb.exec(`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS classroom_id UUID REFERENCES public.classrooms(id) ON DELETE SET NULL;`);
+    }
+    if (file === '20261113020000_student_provisioning_and_approvals.sql') {
+      await testDb.exec(`CREATE OR REPLACE FUNCTION public.is_teacher() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'teacher'); $$;`);
+    }
+    await testDb.exec(sql);
+  }
+
+  // Seed baseline teacher and student for foreign keys
+  await testDb.exec(`
+    INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
+      ('${IDS.teacherActive}', 'teacher1@zirna.test', '{"display_name":"Active Teacher"}'),
+      ('${IDS.studentA}', 'studenta@student.zirna.test', '{"display_name":"Student A"}')
+    ON CONFLICT (id) DO NOTHING;
+
+    UPDATE public.profiles SET role = 'teacher', status = 'active' WHERE id = '${IDS.teacherActive}';
+    UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.a', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentA}';
+  `);
+
+  return testDb;
+}
+
   // Test 67: MIG-01A: Clean Historical Database - Migration Preflight & Index Creation Succeeds
   await runTest('TEST-MIG-01A', 'MIG-01A: Clean historical database allows migration preflight and creates valid unique index', async () => {
-    // Execute preflight block on clean database
-    const preflightSql = `
-      DO $$
-      DECLARE
-        v_dup_count INTEGER := 0;
-        v_dup_records RECORD;
-        v_diag TEXT := '';
-      BEGIN
-        SELECT COUNT(*) INTO v_dup_count
-        FROM (
-          SELECT attempt_id
-          FROM public.classroom_score_submissions
-          WHERE attempt_id IS NOT NULL
-          GROUP BY attempt_id
-          HAVING COUNT(*) > 1
-        ) dups;
-
-        IF v_dup_count > 0 THEN
-          RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES';
-        END IF;
-      END $$;
-
-      CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
-        ON public.classroom_score_submissions (attempt_id)
-        WHERE attempt_id IS NOT NULL;
-    `;
-    await db.exec(preflightSql);
+    const dbClean = await createMigrationTestDb('20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    await dbClean.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
+    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql'), 'utf8');
+    await dbClean.exec(migSql);
 
     // Verify index exists
-    const idxCheck = await db.query(`
+    const idxCheck = await dbClean.query(`
       SELECT indexname FROM pg_indexes
       WHERE tablename = 'classroom_score_submissions' AND indexname = 'uq_classroom_score_submissions_attempt';
     `);
     assert(idxCheck.rows.length === 1, 'Index uq_classroom_score_submissions_attempt must be valid and present');
+    await dbClean.close();
   });
 
   // Test 68: MIG-01B: Historical Duplicate Database - Preflight Explicitly Aborts with Diagnostics & Zero Data Loss
   await runTest('TEST-MIG-01B', 'MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows', async () => {
+    const dbDup = await createMigrationTestDb('20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     const dupAttId = 'aaaaaaaa-9999-4999-8999-000000000001';
     const subId1 = 'bbbbbbbb-9999-4999-8999-000000000001';
     const subId2 = 'bbbbbbbb-9999-4999-8999-000000000002';
     const sessId = 'cccccccc-0006-4000-8000-000000000006';
     const partId = 'eeeeeeee-0006-4000-8000-000000000006';
 
-    // Temporarily drop index if present to simulate pre-migration state with duplicates
-    await db.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
+    // Drop index to simulate historical unindexed database state with duplicates
+    await dbDup.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
 
     // Ensure session, participant and attempt exist for foreign keys
-    await db.exec(`
+    await dbDup.exec(`
       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
       VALUES ('${sessId}', '${IDS.teacherActive}', 'MIG-01B Session', 'MIG01B', 'fraction-zirna', 'Fraction Play', 'active')
       ON CONFLICT (id) DO UPDATE SET status = 'active';
@@ -2211,50 +2271,18 @@ async function main() {
       INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
       VALUES ('${dupAttId}', '${IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${sessId}', 'classroom', 'issued', now() + interval '1 hour')
       ON CONFLICT (id) DO UPDATE SET status = 'issued';
-    `);
 
-    // Insert 2 historical duplicate submissions for the same non-null attempt ID
-    await db.exec(`
       INSERT INTO public.classroom_score_submissions (id, session_id, participant_id, user_id, submission_id, problem_id, submitted_answer, is_correct, points_awarded, attempt_id)
       VALUES
         ('${subId1}', '${sessId}', '${partId}', '${IDS.studentA}', 'mig-dup-1', 'fraction-team-1', '4:1', true, 100, '${dupAttId}'),
         ('${subId2}', '${sessId}', '${partId}', '${IDS.studentA}', 'mig-dup-2', 'fraction-team-1', '4:1', true, 100, '${dupAttId}');
     `);
 
-    // Run the migration preflight block - must throw explicit diagnostic exception
+    // Run the actual migration file from disk! Must throw explicit diagnostic exception
     let thrownError = null;
     try {
-      await db.exec(`
-        DO $$
-        DECLARE
-          v_dup_count INTEGER := 0;
-          v_dup_records RECORD;
-          v_diag TEXT := '';
-        BEGIN
-          SELECT COUNT(*) INTO v_dup_count
-          FROM (
-            SELECT attempt_id
-            FROM public.classroom_score_submissions
-            WHERE attempt_id IS NOT NULL
-            GROUP BY attempt_id
-            HAVING COUNT(*) > 1
-          ) dups;
-
-          IF v_dup_count > 0 THEN
-            FOR v_dup_records IN
-              SELECT attempt_id, COUNT(*) as row_count, array_agg(id) as submission_ids
-              FROM public.classroom_score_submissions
-              WHERE attempt_id IS NOT NULL
-              GROUP BY attempt_id
-              HAVING COUNT(*) > 1
-            LOOP
-              v_diag := v_diag || 'Attempt [' || v_dup_records.attempt_id::text || '] has ' || v_dup_records.row_count || ' rows (Submission IDs: ' || v_dup_records.submission_ids::text || '); ';
-            END LOOP;
-
-            RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES: Found % duplicate attempt IDs in classroom_score_submissions: %', v_dup_count, v_diag;
-          END IF;
-        END $$;
-      `);
+      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql'), 'utf8');
+      await dbDup.exec(migSql);
     } catch (err) {
       thrownError = err;
     }
@@ -2265,16 +2293,17 @@ async function main() {
     assert(thrownError.message.includes(subId1) && thrownError.message.includes(subId2), 'Exception diagnostic must include the offending submission IDs');
 
     // Verify 100% data preservation: both historical submissions must remain untouched!
-    const preserved = await db.query(`SELECT id FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';`);
+    const preserved = await dbDup.query(`SELECT id FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';`);
     assert(preserved.rows.length === 2, 'All historical duplicate submissions must remain intact in table');
 
-    // Clean up test duplicates and restore index
-    await db.exec(`
-      DELETE FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';
-      CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
-        ON public.classroom_score_submissions (attempt_id)
-        WHERE attempt_id IS NOT NULL;
+    // Verify index was NOT created
+    const idxCheck = await dbDup.query(`
+      SELECT indexname FROM pg_indexes
+      WHERE tablename = 'classroom_score_submissions' AND indexname = 'uq_classroom_score_submissions_attempt';
     `);
+    assert(idxCheck.rows.length === 0, 'Unique index must NOT have been created when migration aborted');
+
+    await dbDup.close();
   });
 
   // Test 69-75: Comprehensive XP Reconciliation Matrix (TEST-REC-01 to TEST-REC-07)
@@ -2291,7 +2320,7 @@ async function main() {
     `);
 
     // Execute migration reconciliation routine
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2319,7 +2348,7 @@ async function main() {
         ('${sId}', 'rec02-init-2', 'system', 'hist', 200, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2342,7 +2371,7 @@ async function main() {
       VALUES ('${sId}', 'rec03-init', 'system', 'hist', 150, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2359,7 +2388,7 @@ async function main() {
       DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const adjRows = await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE student_id = '${sId}';`);
@@ -2380,7 +2409,7 @@ async function main() {
         ('${sId}', 'rec05-admin-pos', 'system', 'admin', 100, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origAdmin = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec05-admin-pos';`);
@@ -2403,7 +2432,7 @@ async function main() {
         ('${sId}', 'rec06-admin-neg', 'system', 'admin', -80, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origNeg = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec06-admin-neg';`);
@@ -2415,7 +2444,7 @@ async function main() {
   await runTest('TEST-REC-07', 'REC-07: Multiple profiles with different discrepancies & reconciliation idempotency', async () => {
     // Re-running migration reconciliation routine must produce 0 additional adjustment rows
     const preCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
