@@ -103,6 +103,22 @@ async function main() {
     assert(src.includes("p_attempt_id: payload.attemptId"), 'submitTeamAnswer must pass p_attempt_id to submit_classroom_score');
   });
 
+  // 7. Verify submitTeamAnswer enforces mandatory mode: 'classroom' and exact sessionId without global fallback
+  await runTest('MOD-04', "submitTeamAnswer enforces mandatory mode: 'classroom' and exact sessionId without fallback", async () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/features/classroom/services/classroomService.ts'), 'utf8');
+    assert(src.includes("if (payload.mode !== 'classroom')"), 'submitTeamAnswer must check payload.mode === "classroom"');
+    assert(src.includes("if (!payload.sessionId)"), 'submitTeamAnswer must check payload.sessionId');
+    assert(!src.includes("const resolvedSessionId = payload.sessionId || activeCloudSessionId"), 'submitTeamAnswer must not silently infer sessionId from global fallback');
+  });
+
+  // 8. Verify post-submission session refresh failure handling preserves successful score
+  await runTest('MOD-05', 'Post-submission session refresh failure preserves successful score and marks refresh failed', async () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/features/classroom/services/classroomService.ts'), 'utf8');
+    assert(src.includes("sessionRefreshFailed = true"), 'submitTeamAnswer must track sessionRefreshFailed');
+    assert(src.includes("sessionRefreshFailed,"), 'submitTeamAnswer return object must include sessionRefreshFailed property');
+    assert(!src.includes("throw new Error('Cloud scoring succeeded, but session refresh is temporarily unavailable.')"), 'submitTeamAnswer must not throw error on session refresh failure after successful score');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
   if (failed > 0) process.exit(1);
 }

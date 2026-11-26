@@ -50,9 +50,9 @@ export interface StudentAnalytics {
   };
   weeklyMinutes: number[];
   totalChallengesAttempted?: number;
-  totalChallengesCompleted: number;
+  totalChallengesCompleted?: number;
   totalChallengesFailed?: number;
-  totalPoints: number;
+  totalPoints?: number;
   estimatedLearningMinutes?: number;
   isEstimatedTime?: boolean;
   metricsUnavailable?: boolean;

@@ -217,9 +217,9 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
         difficulty: 'standard',
         durationMinutes: 15,
       });
-      await mod.submitTeamAnswer('alpha', { problemId: 'fraction-team-1', answer: '99:99', sessionId: sess.id });
+      await mod.submitTeamAnswer('alpha', { problemId: 'fraction-team-1', answer: '99:99', sessionId: sess.id, attemptId: 'mock-att-1', mode: 'classroom' });
       const afterWrong = mod.getActiveSession()?.teams.alpha.score ?? -1;
-      await mod.submitTeamAnswer('alpha', { problemId: 'fraction-team-1', answer: '4:1', sessionId: sess.id });
+      await mod.submitTeamAnswer('alpha', { problemId: 'fraction-team-1', answer: '4:1', sessionId: sess.id, attemptId: 'mock-att-2', mode: 'classroom' });
       const afterRight = mod.getActiveSession()?.teams.alpha.score ?? -1;
       return { afterWrong, afterRight };
     });

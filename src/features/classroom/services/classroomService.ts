@@ -436,13 +436,31 @@ export const submitTeamAnswer = async (
     problemId: string;
     answer: string;
     submissionId?: string;
-    sessionId?: string;
-    attemptId?: string;
-    mode?: 'classroom';
+    sessionId: string;
+    attemptId: string;
+    mode: 'classroom';
   },
   participantId?: string
-): Promise<ClassroomSession & { lastIsCorrect?: boolean; lastPointsAwarded?: number; lastXpAwarded?: number; attemptId?: string }> => {
-  const resolvedSessionId = payload.sessionId || activeCloudSessionId || undefined;
+): Promise<ClassroomSession & {
+  lastIsCorrect?: boolean;
+  lastPointsAwarded?: number;
+  lastXpAwarded?: number;
+  attemptId?: string;
+  sessionRefreshFailed?: boolean;
+}> => {
+  if (payload.mode !== 'classroom') {
+    throw new Error('Explicit mode: "classroom" is required for team answer submission.');
+  }
+
+  if (!payload.sessionId) {
+    throw new Error('Exact classroom session ID is required for team answer submission.');
+  }
+
+  if (!payload.attemptId) {
+    throw new Error('Canonical learning attempt ID is required for score submission.');
+  }
+
+  const resolvedSessionId = payload.sessionId;
   const resolvedTeamId = (isSupabaseConfigured && activeCloudTeamId) ? activeCloudTeamId : teamId;
   const resolvedProblemId = payload.problemId;
   const resolvedAnswer = payload.answer;
@@ -451,12 +469,8 @@ export const submitTeamAnswer = async (
     (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sub_${Date.now()}`);
 
   if (isSupabaseConfigured && supabase) {
-    if (!resolvedSessionId || !resolvedProblemId || !resolvedAnswer) {
-      throw new Error('Session ID, problem ID, and answer are required for score submission.');
-    }
-
-    if (!payload.attemptId) {
-      throw new Error('Authoritative learning attempt ID is required for score submission.');
+    if (!resolvedProblemId || !resolvedAnswer) {
+      throw new Error('Problem ID and answer are required for score submission.');
     }
 
     const { data, error } = await supabase.rpc('submit_classroom_score', {
@@ -472,17 +486,54 @@ export const submitTeamAnswer = async (
       throw new Error(data?.error || error?.message || 'Score submission rejected by server.');
     }
 
-    const updated = await getAuthoritativeSession(resolvedSessionId);
-    if (updated) {
-      broadcastSessionUpdate(updated);
-      return {
-        ...updated,
-        lastIsCorrect: Boolean(data.isCorrect),
-        lastPointsAwarded: Number(data.pointsAwarded ?? 0),
-        lastXpAwarded: Number(data.xpAwarded ?? 0),
-        attemptId: payload.attemptId,
-      };
+    // Try refreshing authoritative session state; if refresh fails, do NOT fail the score operation
+    let updated: ClassroomSession | null = null;
+    let sessionRefreshFailed = false;
+
+    try {
+      updated = await getAuthoritativeSession(resolvedSessionId);
+      if (updated) {
+        broadcastSessionUpdate(updated);
+      } else {
+        sessionRefreshFailed = true;
+      }
+    } catch (refreshErr) {
+      console.warn('Session refresh failed after successful score submission:', refreshErr);
+      sessionRefreshFailed = true;
     }
+
+    const baseSession: ClassroomSession = updated || getActiveSession() || {
+      id: resolvedSessionId,
+      code: 'CLOUD',
+      title: 'Classroom Session',
+      hostId: 'system',
+      hostName: 'Teacher',
+      moduleId: 'classroom',
+      moduleName: 'Classroom Module',
+      mode: 'team-battle',
+      difficulty: 'standard',
+      status: 'active',
+      durationMinutes: 15,
+      challengeGoalTarget: 20,
+      challengeGoalProgress: Number(data.challengeGoalProgress ?? 0),
+      createdAt: new Date().toISOString(),
+      teams: {
+        alpha: { id: 'alpha', name: 'Team Alpha', color: '#F87171', score: Number(data.teamScore ?? 0), accuracy: Number(data.teamAccuracy ?? 100), completedChallenges: 0, membersCount: 0 },
+        beta: { id: 'beta', name: 'Team Beta', color: '#38BDF8', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+        gamma: { id: 'gamma', name: 'Team Gamma', color: '#06D6A0', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+        delta: { id: 'delta', name: 'Team Delta', color: '#FFD166', score: 0, accuracy: 100, completedChallenges: 0, membersCount: 0 },
+      },
+      participants: [],
+    };
+
+    return {
+      ...baseSession,
+      lastIsCorrect: Boolean(data.isCorrect),
+      lastPointsAwarded: Number(data.pointsAwarded ?? 0),
+      lastXpAwarded: Number(data.xpAwarded ?? 0),
+      attemptId: payload.attemptId,
+      sessionRefreshFailed,
+    };
   }
 
   if (isDevFallback) {

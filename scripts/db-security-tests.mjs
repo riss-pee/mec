@@ -223,7 +223,7 @@ async function main() {
     UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.b', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentB}';
     UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.c', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentC}';
     UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.d', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentD}';
-    UPDATE public.profiles SET role = 'student', status = 'suspended', username = 'student.susp', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentSuspended}';
+    UPDATE public.profiles SET role = 'student', status = 'suspended', username = 'student.susp', teacher_id = '${IDS.teacherActive}', points = 0 WHERE id = '${IDS.studentSuspended}';
     UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.legacy', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentLegacy}';
 
     INSERT INTO public.classrooms (id, teacher_id, name, grade) VALUES
@@ -1251,6 +1251,244 @@ async function main() {
       WHERE session_id IS NULL AND mode != 'solo';
     `)).rows[0].cnt;
     assert(unclassSolo === 0, `All sessionless attempts must have mode = 'solo', found ${unclassSolo}`);
+  });
+
+  // ============================================================================
+  // PHASE 1.1.2.3.4 SECURITY TESTS
+  // ============================================================================
+
+  // Test 48: Cross-session completion ID reuse
+  await runTest('TEST-SC-06', 'Cross-session completion ID reuse: Second award cannot increase profile points without ledger row', async () => {
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+
+    // 1. Session A
+    const sessA = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Session A', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const jA = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.join_classroom_session('${sessA.code}', 'Stu C', '💎') AS res;`), sC.authSid)).rows[0].res;
+    const attA = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessA.sessionId}') AS res;`), sC.authSid)).rows[0].res;
+
+    // Complete in Session A with completion ID 'sub-reused-1'
+    const scA = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.submit_classroom_score('${sessA.sessionId}', '${jA.participant.teamId}', 'fraction-team-1', '4:1', 'sub-reused-1', '${attA.attemptId}') AS res;`), sC.authSid)).rows[0].res;
+    assert(scA.success === true && scA.xpAwarded === 100, 'Session A submission must succeed and award 100 XP');
+
+    const pointsAfterA = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentC}';`)).rows[0].points;
+    const ledgerCountAfterA = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentC}';`)).rows[0].cnt;
+
+    // 2. Session B
+    const sessB = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Session B', 'optics-lab', 'Optics', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const jB = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.join_classroom_session('${sessB.code}', 'Stu C', '💎') AS res;`), sC.authSid)).rows[0].res;
+    const attB = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-pred-1', 'classroom', '${sessB.sessionId}') AS res;`), sC.authSid)).rows[0].res;
+
+    // Reuse same submission ID 'sub-reused-1' in Session B
+    const scB = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.submit_classroom_score('${sessB.sessionId}', '${jB.participant.teamId}', 'optics-pred-1', '30', 'sub-reused-1', '${attB.attemptId}') AS res;`), sC.authSid)).rows[0].res;
+    assert(scB.success === false && /ledger conflict/i.test(scB.error), 'Reused submission ID must be rejected by ledger uniqueness');
+
+    const pointsAfterB = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentC}';`)).rows[0].points;
+    const ledgerCountAfterB = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentC}';`)).rows[0].cnt;
+
+    // Verification: Points and ledger did NOT increase on the second attempt
+    assert(pointsAfterB === pointsAfterA, `Profile points must NOT increase on ledger conflict (was ${pointsAfterA}, now ${pointsAfterB})`);
+    assert(ledgerCountAfterB === ledgerCountAfterA, 'No orphaned or duplicate ledger row should be created');
+  });
+
+  // Test 49: Solo completion ID reuse
+  await runTest('TEST-SC-07', 'Solo completion ID reuse: Second award cannot increase profile points without ledger row', async () => {
+    const sD = await issueBoundSession('student.d', '444444', IDS.studentD);
+
+    const att1 = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-solo-1', 'solo', NULL) AS res;`), sD.authSid)).rows[0].res;
+    const comp1 = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.record_learning_activity('${att1.attemptId}', '20', 'solo-reused-1') AS res;`), sD.authSid)).rows[0].res;
+    assert(comp1.success === true && comp1.xpAwarded === 100, 'First solo completion must succeed');
+
+    const points1 = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentD}';`)).rows[0].points;
+    const ledgerCount1 = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentD}';`)).rows[0].cnt;
+
+    // Issue second solo attempt for abacus-solo-1
+    const att2 = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.issue_learning_attempt('abacus-math', 'abacus-solo-1', 'solo', NULL) AS res;`), sD.authSid)).rows[0].res;
+
+    // Attempt completion reusing 'solo-reused-1'
+    const comp2 = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.record_learning_activity('${att2.attemptId}', '50', 'solo-reused-1') AS res;`), sD.authSid)).rows[0].res;
+    assert(comp2.success === false && /ledger conflict/i.test(comp2.error), 'Reused solo completion ID must be rejected');
+
+    const points2 = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentD}';`)).rows[0].points;
+    const ledgerCount2 = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentD}';`)).rows[0].cnt;
+
+    assert(points2 === points1, 'Profile points must not increase when ledger insertion fails on conflict');
+    assert(ledgerCount2 === ledgerCount1, 'Ledger count must remain unchanged');
+  });
+
+  // Test 50: Attempt ID replay
+  await runTest('TEST-SC-08', 'Attempt ID replay: One attempt can produce at most one XP award; replay rejected', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+
+    const att = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('symmetry-match', 'symmetry-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
+
+    // First completion
+    const comp1 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '1,2', 'att-replay-1') AS res;`), sB.authSid)).rows[0].res;
+    assert(comp1.success === true && comp1.xpAwarded === 100, 'First completion should succeed');
+
+    const pointsBefore = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentB}';`)).rows[0].points;
+
+    // Replay attempt with a different completion ID
+    const comp2 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '1,2', 'att-replay-2') AS res;`), sB.authSid)).rows[0].res;
+    assert(comp2.success === false, 'Replaying completed attempt must be rejected');
+
+    const pointsAfter = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentB}';`)).rows[0].points;
+    assert(pointsAfter === pointsBefore, 'Profile points must not increase on attempt replay');
+  });
+
+  // Test 51: Simulated ledger uniqueness conflict
+  await runTest('TEST-SC-09', 'Ledger uniqueness conflict: Conflicting ledger entry prevents profile point increment', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+
+    const att = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('abacus-math', 'abacus-solo-1', 'solo', NULL) AS res;`), sB.authSid)).rows[0].res;
+
+    // Pre-insert conflicting ledger entry with this attemptId
+    await db.exec(`
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source, attempt_id)
+      VALUES ('${IDS.studentB}', 'pre-conflict-comp', 'abacus-math', 'abacus-solo-1', 50, 'activity', '${att.attemptId}');
+    `);
+
+    const pointsBefore = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentB}';`)).rows[0].points;
+
+    // Call record_learning_activity with this attemptId
+    const comp = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '50', 'comp-conflict') AS res;`), sB.authSid)).rows[0].res;
+    assert(comp.success === false && /ledger conflict/i.test(comp.error), 'Conflict on attempt_id must return failure');
+
+    const pointsAfter = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentB}';`)).rows[0].points;
+    assert(pointsAfter === pointsBefore, 'Profile points must NOT increase when ledger insert encounters conflict');
+
+    // Clean up test probe row
+    await db.exec(`DELETE FROM public.xp_award_ledger WHERE completion_id = 'pre-conflict-comp';`);
+  });
+
+  // Test 52: Ledger reconciliation verification
+  await runTest('TEST-SC-10', 'Ledger reconciliation: Profile points and ledger sums are strictly 100% in sync', async () => {
+    const students = (await db.query(`SELECT id, points FROM public.profiles WHERE role = 'student';`)).rows;
+    for (const stu of students) {
+      const ledgerSum = (await db.query(`SELECT COALESCE(SUM(xp_awarded), 0) AS total FROM public.xp_award_ledger WHERE student_id = '${stu.id}';`)).rows[0].total;
+      assert(Number(stu.points) === Number(ledgerSum), `Student ${stu.id} profile points (${stu.points}) must equal ledger total (${ledgerSum})`);
+    }
+  });
+
+  // Test 53: Direct cross-module verification and NULL assignment metadata rejection
+  await runTest('TEST-CM-01', 'Cross-module validation: Problem module must match session module; NULL metadata rejected', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Cross Mod Test', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const j = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu A', '⭐') AS res;`), sA.authSid)).rows[0].res;
+
+    // 1. Assign problem from another module ('optics-pred-1' belonging to 'optics-lab')
+    await db.exec(`
+      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
+      VALUES ('${sess.sessionId}', 'optics-pred-1', 'fraction-zirna', '30', 100, 3)
+      ON CONFLICT (session_id, problem_id) DO NOTHING;
+    `);
+
+    // Forged attempt directly in student_activity_attempts to test submit_classroom_score direct validation
+    const forgedAttId = crypto.randomUUID();
+    await db.exec(`
+      INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, status, mode, attempt_number, issued_at, expires_at)
+      VALUES ('${forgedAttId}', '${IDS.studentA}', 'optics-pred-1', 'fraction-zirna', '${sess.sessionId}', 'issued', 'classroom', 1, now(), now() + interval '30 min');
+    `);
+
+    // Submit against session — must be rejected because optics-pred-1.module_id ('optics-lab') != sess.module_id ('fraction-zirna')
+    const scCross = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'optics-pred-1', '30', 'sub-cross-mod', '${forgedAttId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(scCross.success === false && /Problem does not belong to this session module/i.test(scCross.error), 'submit_classroom_score must directly reject cross-module problem');
+
+    // 2. Problem assigned with NULL module_id metadata
+    await db.exec(`
+      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
+      VALUES ('${sess.sessionId}', 'fraction-team-1', NULL, '4:1', 100, 3)
+      ON CONFLICT (session_id, problem_id) DO UPDATE SET module_id = NULL;
+    `);
+
+    const attNull = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+
+    const scNull = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'fraction-team-1', '4:1', 'sub-null-meta', '${attNull.attemptId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(scNull.success === false && /Assignment module metadata is invalid/i.test(scNull.error), 'NULL assignment module metadata must be rejected');
+  });
+
+  // Test 54: Accurate team accuracy calculated strictly from total and correct submissions
+  await runTest('TEST-TM-01', 'Team accuracy: Strictly derived from total and correct submissions across sequence', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Acc Sess', 'fraction-grid', 'Grid', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const j = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu A', '⭐') AS res;`), sA.authSid)).rows[0].res;
+    const teamId = j.participant.teamId;
+
+    // Set max_attempts to 5 on session problem (valid within 1..5 check constraint)
+    await db.exec(`UPDATE public.classroom_session_problems SET max_attempts = 5 WHERE session_id = '${sess.sessionId}' AND problem_id = 'grid-collab-1';`);
+
+    // 1st submission: INCORRECT (0/1 -> 0% accuracy)
+    const att1 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'classroom', '${sess.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    const sc1 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${teamId}', 'grid-collab-1', 'wrong-1', 'sub-acc-1', '${att1.attemptId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(sc1.success === true && sc1.isCorrect === false, '1st submission recorded as incorrect');
+
+    const teamAcc1 = (await db.query(`SELECT accuracy, score, completed_challenges FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${teamId}';`)).rows[0];
+    assert(teamAcc1.accuracy === 0, `Team accuracy after 1 incorrect submission must be 0%, got ${teamAcc1.accuracy}%`);
+
+    // 2nd submission: CORRECT (1/2 -> 50% accuracy)
+    const att2 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'classroom', '${sess.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    const sc2 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${teamId}', 'grid-collab-1', '75', 'sub-acc-2', '${att2.attemptId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(sc2.success === true && sc2.isCorrect === true, '2nd submission recorded as correct');
+
+    const teamAcc2 = (await db.query(`SELECT accuracy, score, completed_challenges FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${teamId}';`)).rows[0];
+    assert(teamAcc2.accuracy === 50, `Team accuracy after 1 correct and 1 incorrect submission must be 50%, got ${teamAcc2.accuracy}%`);
+
+    // 3rd submission: CORRECT (2/3 -> 67% accuracy)
+    // Clear completed status to allow 3rd attempt
+    await db.exec(`UPDATE public.student_activity_attempts SET status = 'failed' WHERE id = '${att2.attemptId}';`);
+    const att3 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'classroom', '${sess.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    const sc3 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${teamId}', 'grid-collab-1', '75', 'sub-acc-3', '${att3.attemptId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(sc3.success === true && sc3.isCorrect === true, '3rd submission recorded as correct');
+
+    const teamAcc3 = (await db.query(`SELECT accuracy, score, completed_challenges FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${teamId}';`)).rows[0];
+    assert(teamAcc3.accuracy === 67, `Team accuracy after 2 correct and 1 incorrect submission must be 67%, got ${teamAcc3.accuracy}%`);
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

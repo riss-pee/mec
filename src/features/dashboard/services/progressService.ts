@@ -411,100 +411,130 @@ export const fetchAuthoritativeProgress = async (): Promise<{
     };
   }
 
-  const [{ data: catalog }, { data: unlocked }, { data: acts }, { data: daily }, { data: prof }, { data: summary }] = await Promise.all([
-    supabase.from('achievements').select('*'),
-    supabase.from('user_achievements').select('*').eq('user_id', user.id),
-    supabase.from('learning_activity').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(50),
-    supabase.from('daily_activity').select('*').eq('user_id', user.id).order('activity_date', { ascending: false }).limit(7),
-    supabase.from('profiles').select('points, total_learning_minutes').eq('id', user.id).maybeSingle(),
-    supabase.rpc('get_student_progress_summary'),
-  ]);
+  let summary: any = null;
+  let summaryError: any = null;
 
-  const unlockedMap = new Map((unlocked || []).map((u: any) => [u.achievement_id, u]));
-  const achievements: Achievement[] = (catalog || []).map((c: any) => {
-    const ua: any = unlockedMap.get(c.id);
-    return {
-      id: c.id,
-      title: c.title,
-      description: c.description,
-      icon: c.icon,
-      badgeColor: c.badge_color,
-      category: c.category,
-      maxProgress: c.max_progress,
-      progress: ua?.progress || 0,
-      isUnlocked: Boolean(ua?.is_unlocked),
-      unlockedAt: ua?.unlocked_at || undefined,
-    };
-  });
+  try {
+    const [{ data: catalog }, { data: unlocked }, { data: acts }, { data: daily }] = await Promise.all([
+      supabase.from('achievements').select('*'),
+      supabase.from('user_achievements').select('*').eq('user_id', user.id),
+      supabase.from('learning_activity').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(50),
+      supabase.from('daily_activity').select('*').eq('user_id', user.id).order('activity_date', { ascending: false }).limit(7),
+    ]);
 
-  const activityLogs: ActivityItem[] = (acts || []).map((a: any) => ({
-    id: a.id,
-    moduleId: a.module_id,
-    moduleTitle: a.module_title,
-    activityName: a.activity_name,
-    score: a.score,
-    maxScore: a.max_score,
-    pointsEarned: a.points_earned,
-    timestamp: a.created_at,
-    category: a.category,
-  }));
+    try {
+      const summaryRes = await supabase.rpc('get_student_progress_summary');
+      summary = summaryRes.data;
+      summaryError = summaryRes.error;
+    } catch (rpcErr) {
+      summaryError = rpcErr;
+    }
 
-  const dailyMap = new Map((daily || []).map((d: any) => [d.activity_date, d]));
-  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const now = new Date();
-  const streakDays: DayStreakStatus[] = [];
-  const weeklyMinutes: number[] = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(now.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
-    const row: any = dailyMap.get(dateStr);
-    streakDays.push({
-      dayName: dayNames[d.getDay()],
-      dateStr,
-      hasActivity: Boolean(row && row.challenges_count > 0),
-      challengesCount: row?.challenges_count || 0,
-      isToday: i === 0,
+    const unlockedMap = new Map((unlocked || []).map((u: any) => [u.achievement_id, u]));
+    const achievements: Achievement[] = (catalog || []).map((c: any) => {
+      const ua: any = unlockedMap.get(c.id);
+      return {
+        id: c.id,
+        title: c.title,
+        description: c.description,
+        icon: c.icon,
+        badgeColor: c.badge_color,
+        category: c.category,
+        maxProgress: c.max_progress,
+        progress: ua?.progress || 0,
+        isUnlocked: Boolean(ua?.is_unlocked),
+        unlockedAt: ua?.unlocked_at || undefined,
+      };
     });
-    weeklyMinutes.push(row?.minutes_spent || 0);
+
+    const activityLogs: ActivityItem[] = (acts || []).map((a: any) => ({
+      id: a.id,
+      moduleId: a.module_id,
+      moduleTitle: a.module_title,
+      activityName: a.activity_name,
+      score: a.score,
+      maxScore: a.max_score,
+      pointsEarned: a.points_earned,
+      timestamp: a.created_at,
+      category: a.category,
+    }));
+
+    const dailyMap = new Map((daily || []).map((d: any) => [d.activity_date, d]));
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const now = new Date();
+    const streakDays: DayStreakStatus[] = [];
+    const weeklyMinutes: number[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - i);
+      const dateStr = d.toISOString().split('T')[0];
+      const row: any = dailyMap.get(dateStr);
+      streakDays.push({
+        dayName: dayNames[d.getDay()],
+        dateStr,
+        hasActivity: Boolean(row && row.challenges_count > 0),
+        challengesCount: row?.challenges_count || 0,
+        isToday: i === 0,
+      });
+      weeklyMinutes.push(row?.minutes_spent || 0);
+    }
+
+    // Authoritative calculations: strictly derived from get_student_progress_summary RPC
+    // If ledger summary RPC rejects or returns error, mark metricsUnavailable = true
+    // and do NOT display initial zero values as verified metrics.
+    const isSummaryValid = Boolean(!summaryError && summary && summary.success === true);
+
+    const totalChallengesCompleted = isSummaryValid && typeof summary.totalChallengesCompleted === 'number'
+      ? summary.totalChallengesCompleted
+      : undefined;
+    const totalChallengesAttempted = isSummaryValid && typeof summary.totalChallengesAttempted === 'number'
+      ? summary.totalChallengesAttempted
+      : undefined;
+    const totalChallengesFailed = isSummaryValid && typeof summary.totalChallengesFailed === 'number'
+      ? summary.totalChallengesFailed
+      : undefined;
+    const totalPoints = isSummaryValid && typeof summary.totalPoints === 'number'
+      ? summary.totalPoints
+      : undefined;
+    const estimatedLearningMinutes = isSummaryValid && typeof summary.estimatedLearningMinutes === 'number'
+      ? summary.estimatedLearningMinutes
+      : undefined;
+
+    return {
+      achievements,
+      activityLogs,
+      streakDays,
+      analytics: {
+        subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 },
+        weeklyMinutes,
+        totalChallengesAttempted,
+        totalChallengesCompleted,
+        totalChallengesFailed,
+        totalPoints,
+        estimatedLearningMinutes,
+        isEstimatedTime: true,
+        metricsUnavailable: !isSummaryValid,
+      },
+    };
+  } catch (networkErr) {
+    // Network or client connection failure: mark metrics unavailable, never substitute local logs
+    return {
+      achievements: [],
+      activityLogs: [],
+      streakDays: getPast7DaysStreak(),
+      analytics: {
+        subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 },
+        weeklyMinutes: [0, 0, 0, 0, 0, 0, 0],
+        totalChallengesAttempted: undefined,
+        totalChallengesCompleted: undefined,
+        totalChallengesFailed: undefined,
+        totalPoints: undefined,
+        estimatedLearningMinutes: undefined,
+        isEstimatedTime: true,
+        metricsUnavailable: true,
+      },
+    };
   }
-
-  // Authoritative calculations: strictly derived from get_student_progress_summary RPC
-  // Never falls back to latest 50 logs or profile points when ledger summary fails
-  const isSummaryValid = Boolean(summary && summary.success === true);
-
-  const totalChallengesCompleted = isSummaryValid && typeof summary.totalChallengesCompleted === 'number'
-    ? summary.totalChallengesCompleted
-    : 0;
-  const totalChallengesAttempted = isSummaryValid && typeof summary.totalChallengesAttempted === 'number'
-    ? summary.totalChallengesAttempted
-    : 0;
-  const totalChallengesFailed = isSummaryValid && typeof summary.totalChallengesFailed === 'number'
-    ? summary.totalChallengesFailed
-    : 0;
-  const totalPoints = isSummaryValid && typeof summary.totalPoints === 'number'
-    ? summary.totalPoints
-    : 0;
-  const estimatedLearningMinutes = isSummaryValid && typeof summary.estimatedLearningMinutes === 'number'
-    ? summary.estimatedLearningMinutes
-    : 0;
-
-  return {
-    achievements,
-    activityLogs,
-    streakDays,
-    analytics: {
-      subjectAccuracy: { fractions: 0, geometry: 0, arithmetic: 0, physics: 0 },
-      weeklyMinutes,
-      totalChallengesAttempted,
-      totalChallengesCompleted,
-      totalChallengesFailed,
-      totalPoints,
-      estimatedLearningMinutes,
-      isEstimatedTime: true,
-      metricsUnavailable: !isSummaryValid,
-    },
-  };
 };
 
 export const getPast7DaysStreak = (): DayStreakStatus[] => {
