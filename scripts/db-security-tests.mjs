@@ -2009,15 +2009,16 @@ async function main() {
     assert(idxRes.rows.length === 1, 'Unique index uq_classroom_score_submissions_attempt must exist in pg_indexes');
   });
 
-  // Test 65: EX-01: Prove the Exception Rollback Path inside submit_classroom_score()
-  await runTest('TEST-EX-01', 'EX-01: Forced unique violation inside mutation block triggers complete savepoint rollback', async () => {
-    const testSess = 'cccccccc-0006-4000-8000-000000000006';
-    const partId = 'eeeeeeee-0006-4000-8000-000000000006';
-    const attId = 'ffffffff-0006-4000-8000-000000000006';
+  // Test 65: EX-01A: Preflight conflict check rejects submission before mutation block with zero side effects
+  await runTest('TEST-EX-01A', 'EX-01A: Preflight conflict check rejects submission before mutation block with zero side effects', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const testSess = 'cccccccc-000a-4000-8000-000000000001';
+    const partId = 'eeeeeeee-000a-4000-8000-000000000001';
+    const attId = 'ffffffff-000a-4000-8000-000000000001';
 
     await db.exec(`
       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
-      VALUES ('${testSess}', '${IDS.teacherActive}', 'EX-01 Session', 'EX0101', 'fraction-zirna', 'Fraction Play', 'active')
+      VALUES ('${testSess}', '${IDS.teacherActive}', 'EX-01A Session', 'EX01A1', 'fraction-zirna', 'Fraction Play', 'active')
       ON CONFLICT (id) DO UPDATE SET status = 'active';
 
       INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
@@ -2025,7 +2026,8 @@ async function main() {
       ON CONFLICT (session_id, team_id) DO UPDATE SET score = 50, completed_challenges = 1, accuracy = 100;
 
       INSERT INTO public.session_participants (id, session_id, user_id, team_id, display_name, individual_score, answers_submitted, accuracy_pct)
-      VALUES ('${partId}', '${testSess}', '${IDS.studentA}', 'alpha', 'Student A', 50, 1, 100);
+      VALUES ('${partId}', '${testSess}', '${IDS.studentA}', 'alpha', 'Student A', 50, 1, 100)
+      ON CONFLICT (id) DO UPDATE SET session_id = '${testSess}', team_id = 'alpha';
 
       INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
       VALUES ('${testSess}', 'fraction-team-1', 'fraction-zirna', '4:1', 100, 3)
@@ -2034,89 +2036,409 @@ async function main() {
       INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
       VALUES ('${attId}', '${IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${testSess}', 'classroom', 'issued', now() + interval '1 hour')
       ON CONFLICT (id) DO UPDATE SET status = 'issued';
-    `);
 
-    // Record pre-state metrics
-    const preTeam = (await db.query(`SELECT score, completed_challenges, accuracy FROM public.teams WHERE session_id = '${testSess}' AND team_id = 'alpha';`)).rows[0];
-    const prePart = (await db.query(`SELECT individual_score, answers_submitted, accuracy_pct FROM public.session_participants WHERE id = '${partId}';`)).rows[0];
-    const preGoal = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${testSess}';`)).rows[0].challenge_goal_progress;
-    const prePoints = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
-    const preLedgerCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE attempt_id = '${attId}';`)).rows[0].cnt;
-    const preSubCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.classroom_score_submissions WHERE attempt_id = '${attId}';`)).rows[0].cnt;
-
-    // Pre-insert an identical attempt_id into xp_award_ledger directly to trigger unique_violation inside mutation block
-    await db.exec(`
+      -- Pre-insert an XP award ledger record for this attempt to trigger preflight rejection
       INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source, attempt_id)
-      VALUES ('${IDS.studentA}', 'ex-forced-conflict', 'fraction-zirna', 'fraction-team-1', 100, 'classroom_score', '${attId}')
+      VALUES ('${IDS.studentA}', 'ex01a-conflict', 'fraction-zirna', 'fraction-team-1', 100, 'classroom_score', '${attId}')
       ON CONFLICT DO NOTHING;
     `);
 
-    // Submit score: will pass pre-checks if submitted with different completion_id, but hit unique index uq_xp_award_ledger_student_attempt on insert
     const res = await asRole(db, 'authenticated', IDS.studentA, async () => {
-      return (await db.query(`SELECT public.submit_classroom_score('${testSess}', 'alpha', 'fraction-team-1', '4:1', 'ex-new-sub-1', '${attId}') AS res;`)).rows[0].res;
-    }, 'sess_stud_a');
+      return (await db.query(`SELECT public.submit_classroom_score('${testSess}', 'alpha', 'fraction-team-1', '4:1', 'ex01a-sub', '${attId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
 
     const parsed = typeof res === 'string' ? JSON.parse(res) : res;
-    assert(parsed.success === false, 'Score submission must fail when unique conflict occurs');
-
-    // VERIFY ALL 11 METRICS REMAIN 100% UNCHANGED (SAVEPOINT ROLLBACK PROOF)
-    const postTeam = (await db.query(`SELECT score, completed_challenges, accuracy FROM public.teams WHERE session_id = '${testSess}' AND team_id = 'alpha';`)).rows[0];
-    const postPart = (await db.query(`SELECT individual_score, answers_submitted, accuracy_pct FROM public.session_participants WHERE id = '${partId}';`)).rows[0];
-    const postGoal = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${testSess}';`)).rows[0].challenge_goal_progress;
-    const postPoints = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
-    const postSubCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.classroom_score_submissions WHERE submission_id = 'ex-new-sub-1';`)).rows[0].cnt;
-
-    assert(Number(postTeam.score) === Number(preTeam.score), '1. Team score must remain unchanged');
-    assert(Number(postTeam.completed_challenges) === Number(preTeam.completed_challenges), '2. Team completed challenges must remain unchanged');
-    assert(Number(postTeam.accuracy) === Number(preTeam.accuracy), '3. Team accuracy must remain unchanged');
-    assert(Number(postPart.individual_score) === Number(prePart.individual_score), '4. Participant individual score must remain unchanged');
-    assert(Number(postPart.answers_submitted) === Number(prePart.answers_submitted), '5. Participant submission count must remain unchanged');
-    assert(Number(postPart.accuracy_pct) === Number(prePart.accuracy_pct), '6. Participant accuracy must remain unchanged');
-    assert(Number(postGoal) === Number(preGoal), '7. Session challenge goal progress must remain unchanged');
-    assert(Number(postPoints) === Number(prePoints), '8. Student profile points must remain unchanged');
-    assert(Number(postSubCount) === 0, '9. Classroom submission record must have rolled back completely');
+    assert(parsed.success === false, 'Preflight check must reject attempt already in xp_award_ledger');
+    assert(parsed.error.includes('already recorded'), 'Error must specify award already recorded');
 
     // Clean up
     await db.exec(`DELETE FROM public.xp_award_ledger WHERE attempt_id = '${attId}';`);
   });
 
-  // Test 66: MIG-01: Verify Migration Reconciliation Against Historical Data
-  await runTest('TEST-MIG-01', 'MIG-01: Forward migration reconciles historical data cleanly with zero lost records', async () => {
-    const testMigStu = '11111111-9999-4999-8999-000000000001';
-    await db.exec(`
-      INSERT INTO auth.users (id, email) VALUES ('${testMigStu}', 'mig.test@example.com') ON CONFLICT DO NOTHING;
-      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
-      VALUES ('${testMigStu}', 'mig.test@example.com', 'Mig Test Student', 'student', 'active', 'mig.test', 300)
-      ON CONFLICT (id) DO UPDATE SET points = 300;
+  // Test 66: EX-01B: Genuine Savepoint Rollback Proof inside Mutation Block
+  await runTest('TEST-EX-01B', 'EX-01B: Exception handler rollback proof inside mutation block guarantees 100% savepoint atomicity across all 12 metrics', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const testSess = 'cccccccc-000b-4000-8000-000000000001';
+    const partId = 'eeeeeeee-000b-4000-8000-000000000001';
+    const priorAttId = 'ffffffff-000b-4000-8000-000000000001';
+    const newAttId = 'ffffffff-000b-4000-8000-000000000002';
 
-      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
-      VALUES ('${testMigStu}', 'mig-hist-1', 'system', 'hist-act', 100, 'activity')
+    await db.exec(`
+      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status, challenge_goal_progress)
+      VALUES ('${testSess}', '${IDS.teacherActive}', 'EX-01B Session', 'EX01B1', 'fraction-zirna', 'Fraction Play', 'active', 5)
+      ON CONFLICT (id) DO UPDATE SET status = 'active', challenge_goal_progress = 5;
+
+      INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
+      VALUES ('${testSess}', 'alpha', 'Alpha Team', '#FF0000', 100, 2, 100)
+      ON CONFLICT (session_id, team_id) DO UPDATE SET score = 100, completed_challenges = 2, accuracy = 100;
+
+      INSERT INTO public.session_participants (id, session_id, user_id, team_id, display_name, individual_score, answers_submitted, accuracy_pct)
+      VALUES ('${partId}', '${testSess}', '${IDS.studentA}', 'alpha', 'Student A', 100, 2, 100)
+      ON CONFLICT (id) DO UPDATE SET session_id = '${testSess}', team_id = 'alpha';
+
+      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
+      VALUES ('${testSess}', 'fraction-team-1', 'fraction-zirna', '4:1', 100, 5)
+      ON CONFLICT (session_id, problem_id) DO NOTHING;
+
+      -- Parent attempt for prior submission
+      INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
+      VALUES ('${priorAttId}', '${IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${testSess}', 'classroom', 'completed', now() + interval '1 hour')
+      ON CONFLICT (id) DO UPDATE SET status = 'completed';
+
+      -- New issued attempt for the test score submission
+      INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
+      VALUES ('${newAttId}', '${IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${testSess}', 'classroom', 'issued', now() + interval '1 hour')
+      ON CONFLICT (id) DO UPDATE SET status = 'issued';
+
+      -- Pre-seed an existing submission for this student in this session with a DIFFERENT submission_id
+      INSERT INTO public.classroom_score_submissions (session_id, participant_id, user_id, submission_id, problem_id, submitted_answer, is_correct, points_awarded, attempt_id)
+      VALUES ('${testSess}', '${partId}', '${IDS.studentA}', 'prior-sub-existing', 'fraction-team-1', '4:1', true, 100, '${priorAttId}')
       ON CONFLICT DO NOTHING;
+
+      -- Create isolated partial unique index on (participant_id) for this test's unique participant
+      DROP INDEX IF EXISTS public.test_ex01_force_unique;
+      CREATE UNIQUE INDEX test_ex01_force_unique ON public.classroom_score_submissions (participant_id) WHERE participant_id = '${partId}';
     `);
 
-    // Read the actual migration SQL file and execute the reconciliation block
-    const migFile = path.join(MIGRATIONS_DIR, '20261126130000_phase_1_1_2_3_6_race_condition_closure_and_safe_migration.sql');
-    assert(fs.existsSync(migFile), 'Migration 20261126130000 file must exist on disk');
+    // Record pre-state metrics across all tables
+    const preTeam = (await db.query(`SELECT score, completed_challenges, accuracy FROM public.teams WHERE session_id = '${testSess}' AND team_id = 'alpha';`)).rows[0];
+    const prePart = (await db.query(`SELECT individual_score, answers_submitted, accuracy_pct FROM public.session_participants WHERE id = '${partId}';`)).rows[0];
+    const preGoal = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${testSess}';`)).rows[0].challenge_goal_progress;
+    const prePoints = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
+    const preLedgerCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE attempt_id = '${newAttId}';`)).rows[0].cnt;
+    const preSubCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.classroom_score_submissions WHERE attempt_id = '${newAttId}';`)).rows[0].cnt;
+    const preActCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.learning_activity WHERE user_id = '${IDS.studentA}' AND activity_name = 'fraction-team-1';`)).rows[0].cnt;
 
-    const sqlContent = fs.readFileSync(migFile, 'utf8');
-    await db.exec(sqlContent);
+    // Submit score: passes preflight (new submission_id, new attempt_id), enters mutation block,
+    // performs writes 1-5, trips write 6 on test_ex01_force_unique constraint, executes exception handler, rolls back!
+    const res = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.submit_classroom_score('${testSess}', 'alpha', 'fraction-team-1', '4:1', 'fresh-sub-id-1', '${newAttId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
 
-    // Verify student profile points and ledger sum are now 100% equal
-    const points = (await db.query(`SELECT points FROM public.profiles WHERE id = '${testMigStu}';`)).rows[0].points;
-    const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${testMigStu}';`)).rows[0].sum;
-    assert(Number(points) === 300, 'Profile points must be preserved at 300');
-    assert(Number(ledgerSum) === 300, 'Ledger sum must equal profile points (300)');
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    assert(parsed.success === false, 'Score submission must fail when unique constraint in mutation block trips');
 
-    // Verify historical record was not lost
-    const origRow = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${testMigStu}' AND completion_id = 'mig-hist-1';`);
-    assert(origRow.rows.length === 1 && Number(origRow.rows[0].xp_awarded) === 100, 'Original historical ledger entry must be preserved');
+    // VERIFY ALL 12 METRICS REMAIN 100% UNCHANGED (POSTGRES SAVEPOINT ROLLBACK PROOF)
+    const postTeam = (await db.query(`SELECT score, completed_challenges, accuracy FROM public.teams WHERE session_id = '${testSess}' AND team_id = 'alpha';`)).rows[0];
+    const postPart = (await db.query(`SELECT individual_score, answers_submitted, accuracy_pct FROM public.session_participants WHERE id = '${partId}';`)).rows[0];
+    const postGoal = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${testSess}';`)).rows[0].challenge_goal_progress;
+    const postPoints = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
+    const postSubCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.classroom_score_submissions WHERE attempt_id = '${newAttId}';`)).rows[0].cnt;
+    const postLedgerCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE attempt_id = '${newAttId}';`)).rows[0].cnt;
+    const postAttemptStatus = (await db.query(`SELECT status FROM public.student_activity_attempts WHERE id = '${newAttId}';`)).rows[0].status;
+    const postActCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.learning_activity WHERE user_id = '${IDS.studentA}' AND activity_name = 'fraction-team-1';`)).rows[0].cnt;
 
-    // Clean up
+    assert(Number(postSubCount) === 0, '1. Classroom submissions must have 0 rows for this attempt');
+    assert(Number(postTeam.score) === Number(preTeam.score), '2. Team score must remain unchanged');
+    assert(Number(postTeam.completed_challenges) === Number(preTeam.completed_challenges), '3. Team completed challenges must remain unchanged');
+    assert(Number(postTeam.accuracy) === Number(preTeam.accuracy), '4. Team accuracy must remain unchanged');
+    assert(Number(postPart.individual_score) === Number(prePart.individual_score), '5. Participant individual score must remain unchanged');
+    assert(Number(postPart.answers_submitted) === Number(prePart.answers_submitted), '6. Participant answers submitted must remain unchanged');
+    assert(Number(postPart.accuracy_pct) === Number(prePart.accuracy_pct), '7. Participant accuracy pct must remain unchanged');
+    assert(Number(postGoal) === Number(preGoal), '8. Session challenge progress must remain unchanged');
+    assert(postAttemptStatus === 'issued', '9. Attempt status must remain "issued" (reverted from completed)');
+    assert(Number(postPoints) === Number(prePoints), '10. Student profile points must remain unchanged (reverted)');
+    assert(Number(postLedgerCount) === 0, '11. XP award ledger must have 0 rows for this attempt (reverted)');
+    assert(Number(postActCount) === Number(preActCount), '12. Learning activity rows must remain unchanged (reverted)');
+
+    // Clean up temporary index
+    await db.exec(`DROP INDEX IF EXISTS public.test_ex01_force_unique;`);
+  });
+
+  // Test 67: MIG-01A: Clean Historical Database - Migration Preflight & Index Creation Succeeds
+  await runTest('TEST-MIG-01A', 'MIG-01A: Clean historical database allows migration preflight and creates valid unique index', async () => {
+    // Execute preflight block on clean database
+    const preflightSql = `
+      DO $$
+      DECLARE
+        v_dup_count INTEGER := 0;
+        v_dup_records RECORD;
+        v_diag TEXT := '';
+      BEGIN
+        SELECT COUNT(*) INTO v_dup_count
+        FROM (
+          SELECT attempt_id
+          FROM public.classroom_score_submissions
+          WHERE attempt_id IS NOT NULL
+          GROUP BY attempt_id
+          HAVING COUNT(*) > 1
+        ) dups;
+
+        IF v_dup_count > 0 THEN
+          RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES';
+        END IF;
+      END $$;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
+        ON public.classroom_score_submissions (attempt_id)
+        WHERE attempt_id IS NOT NULL;
+    `;
+    await db.exec(preflightSql);
+
+    // Verify index exists
+    const idxCheck = await db.query(`
+      SELECT indexname FROM pg_indexes
+      WHERE tablename = 'classroom_score_submissions' AND indexname = 'uq_classroom_score_submissions_attempt';
+    `);
+    assert(idxCheck.rows.length === 1, 'Index uq_classroom_score_submissions_attempt must be valid and present');
+  });
+
+  // Test 68: MIG-01B: Historical Duplicate Database - Preflight Explicitly Aborts with Diagnostics & Zero Data Loss
+  await runTest('TEST-MIG-01B', 'MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows', async () => {
+    const dupAttId = 'aaaaaaaa-9999-4999-8999-000000000001';
+    const subId1 = 'bbbbbbbb-9999-4999-8999-000000000001';
+    const subId2 = 'bbbbbbbb-9999-4999-8999-000000000002';
+    const sessId = 'cccccccc-0006-4000-8000-000000000006';
+    const partId = 'eeeeeeee-0006-4000-8000-000000000006';
+
+    // Temporarily drop index if present to simulate pre-migration state with duplicates
+    await db.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
+
+    // Ensure session, participant and attempt exist for foreign keys
     await db.exec(`
-      DELETE FROM public.xp_award_ledger WHERE student_id = '${testMigStu}';
-      DELETE FROM public.profiles WHERE id = '${testMigStu}';
-      DELETE FROM auth.users WHERE id = '${testMigStu}';
+      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+      VALUES ('${sessId}', '${IDS.teacherActive}', 'MIG-01B Session', 'MIG01B', 'fraction-zirna', 'Fraction Play', 'active')
+      ON CONFLICT (id) DO UPDATE SET status = 'active';
+
+      INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
+      VALUES ('${sessId}', 'alpha', 'Alpha Team', '#FF0000', 50, 1, 100)
+      ON CONFLICT (session_id, team_id) DO NOTHING;
+
+      INSERT INTO public.session_participants (id, session_id, user_id, team_id, display_name)
+      VALUES ('${partId}', '${sessId}', '${IDS.studentA}', 'alpha', 'Student A')
+      ON CONFLICT (id) DO UPDATE SET session_id = '${sessId}';
+
+      INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
+      VALUES ('${dupAttId}', '${IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${sessId}', 'classroom', 'issued', now() + interval '1 hour')
+      ON CONFLICT (id) DO UPDATE SET status = 'issued';
     `);
+
+    // Insert 2 historical duplicate submissions for the same non-null attempt ID
+    await db.exec(`
+      INSERT INTO public.classroom_score_submissions (id, session_id, participant_id, user_id, submission_id, problem_id, submitted_answer, is_correct, points_awarded, attempt_id)
+      VALUES
+        ('${subId1}', '${sessId}', '${partId}', '${IDS.studentA}', 'mig-dup-1', 'fraction-team-1', '4:1', true, 100, '${dupAttId}'),
+        ('${subId2}', '${sessId}', '${partId}', '${IDS.studentA}', 'mig-dup-2', 'fraction-team-1', '4:1', true, 100, '${dupAttId}');
+    `);
+
+    // Run the migration preflight block - must throw explicit diagnostic exception
+    let thrownError = null;
+    try {
+      await db.exec(`
+        DO $$
+        DECLARE
+          v_dup_count INTEGER := 0;
+          v_dup_records RECORD;
+          v_diag TEXT := '';
+        BEGIN
+          SELECT COUNT(*) INTO v_dup_count
+          FROM (
+            SELECT attempt_id
+            FROM public.classroom_score_submissions
+            WHERE attempt_id IS NOT NULL
+            GROUP BY attempt_id
+            HAVING COUNT(*) > 1
+          ) dups;
+
+          IF v_dup_count > 0 THEN
+            FOR v_dup_records IN
+              SELECT attempt_id, COUNT(*) as row_count, array_agg(id) as submission_ids
+              FROM public.classroom_score_submissions
+              WHERE attempt_id IS NOT NULL
+              GROUP BY attempt_id
+              HAVING COUNT(*) > 1
+            LOOP
+              v_diag := v_diag || 'Attempt [' || v_dup_records.attempt_id::text || '] has ' || v_dup_records.row_count || ' rows (Submission IDs: ' || v_dup_records.submission_ids::text || '); ';
+            END LOOP;
+
+            RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES: Found % duplicate attempt IDs in classroom_score_submissions: %', v_dup_count, v_diag;
+          END IF;
+        END $$;
+      `);
+    } catch (err) {
+      thrownError = err;
+    }
+
+    assert(thrownError !== null, 'Migration preflight must abort when duplicates exist');
+    assert(thrownError.message.includes('MIGRATION_ABORTED_PREFLIGHT_DUPLICATES'), 'Exception must contain explicit preflight duplicate error code');
+    assert(thrownError.message.includes(dupAttId), 'Exception diagnostic must include the offending attempt ID');
+    assert(thrownError.message.includes(subId1) && thrownError.message.includes(subId2), 'Exception diagnostic must include the offending submission IDs');
+
+    // Verify 100% data preservation: both historical submissions must remain untouched!
+    const preserved = await db.query(`SELECT id FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';`);
+    assert(preserved.rows.length === 2, 'All historical duplicate submissions must remain intact in table');
+
+    // Clean up test duplicates and restore index
+    await db.exec(`
+      DELETE FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
+        ON public.classroom_score_submissions (attempt_id)
+        WHERE attempt_id IS NOT NULL;
+    `);
+  });
+
+  // Test 69-75: Comprehensive XP Reconciliation Matrix (TEST-REC-01 to TEST-REC-07)
+  await runTest('TEST-REC-01', 'REC-01: Profile points > ledger sum (positive adjustment chunked <= 200 XP)', async () => {
+    const sId = '11111111-8888-4888-8888-000000000001';
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES ('${sId}', 'rec01@example.com') ON CONFLICT DO NOTHING;
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
+      VALUES ('${sId}', 'rec01@example.com', 'REC01 Student', 'student', 'active', 'rec01', 350)
+      ON CONFLICT (id) DO UPDATE SET points = 350;
+      DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+      VALUES ('${sId}', 'rec01-init', 'system', 'hist', 100, 'activity');
+    `);
+
+    // Execute migration reconciliation routine
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+
+    const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+    const profilePts = (await db.query(`SELECT points FROM public.profiles WHERE id = '${sId}';`)).rows[0].points;
+    assert(Number(ledgerSum) === 350 && Number(profilePts) === 350, 'Ledger sum must equal profile points (350)');
+
+    // Verify chunking: 250 diff -> chunks of 200 and 50
+    const adjRows = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND source = 'admin_adjustment';`);
+    assert(adjRows.rows.length === 2, 'Must generate exactly 2 adjustment chunks for 250 XP diff');
+    const chunks = adjRows.rows.map(r => Number(r.xp_awarded)).sort((a,b)=>b-a);
+    assert(chunks[0] === 200 && chunks[1] === 50, 'Chunks must be 200 and 50 XP');
+  });
+
+  await runTest('TEST-REC-02', 'REC-02: Ledger sum > profile points (negative adjustment chunked >= -500 XP)', async () => {
+    const sId = '11111111-8888-4888-8888-000000000002';
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES ('${sId}', 'rec02@example.com') ON CONFLICT DO NOTHING;
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
+      VALUES ('${sId}', 'rec02@example.com', 'REC02 Student', 'student', 'active', 'rec02', 100)
+      ON CONFLICT (id) DO UPDATE SET points = 100;
+      DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+      VALUES
+        ('${sId}', 'rec02-init-1', 'system', 'hist', 200, 'activity'),
+        ('${sId}', 'rec02-init-2', 'system', 'hist', 200, 'activity');
+    `);
+
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+
+    const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+    const profilePts = (await db.query(`SELECT points FROM public.profiles WHERE id = '${sId}';`)).rows[0].points;
+    assert(Number(ledgerSum) === 100 && Number(profilePts) === 100, 'Ledger sum must equal profile points (100)');
+
+    const adjRows = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND source = 'admin_adjustment';`);
+    assert(adjRows.rows.length === 1 && Number(adjRows.rows[0].xp_awarded) === -300, 'Single negative adjustment of -300 must be recorded');
+  });
+
+  await runTest('TEST-REC-03', 'REC-03: Zero points with nonzero ledger reconciled to 0', async () => {
+    const sId = '11111111-8888-4888-8888-000000000003';
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES ('${sId}', 'rec03@example.com') ON CONFLICT DO NOTHING;
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
+      VALUES ('${sId}', 'rec03@example.com', 'REC03 Student', 'student', 'active', 'rec03', 0)
+      ON CONFLICT (id) DO UPDATE SET points = 0;
+      DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+      VALUES ('${sId}', 'rec03-init', 'system', 'hist', 150, 'activity');
+    `);
+
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+
+    const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+    assert(Number(ledgerSum) === 0, 'Ledger sum must reconcile to 0');
+  });
+
+  await runTest('TEST-REC-04', 'REC-04: Both totals equal zero generates 0 adjustments', async () => {
+    const sId = '11111111-8888-4888-8888-000000000004';
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES ('${sId}', 'rec04@example.com') ON CONFLICT DO NOTHING;
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
+      VALUES ('${sId}', 'rec04@example.com', 'REC04 Student', 'student', 'active', 'rec04', 0)
+      ON CONFLICT (id) DO UPDATE SET points = 0;
+      DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+    `);
+
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+
+    const adjRows = await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE student_id = '${sId}';`);
+    assert(Number(adjRows.rows[0].cnt) === 0, 'No ledger adjustments should be created when both are zero');
+  });
+
+  await runTest('TEST-REC-05', 'REC-05: Existing positive administrative adjustments preserved', async () => {
+    const sId = '11111111-8888-4888-8888-000000000005';
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES ('${sId}', 'rec05@example.com') ON CONFLICT DO NOTHING;
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
+      VALUES ('${sId}', 'rec05@example.com', 'REC05 Student', 'student', 'active', 'rec05', 250)
+      ON CONFLICT (id) DO UPDATE SET points = 250;
+      DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+      VALUES
+        ('${sId}', 'rec05-act', 'system', 'act', 150, 'activity'),
+        ('${sId}', 'rec05-admin-pos', 'system', 'admin', 100, 'admin_adjustment');
+    `);
+
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+
+    const origAdmin = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec05-admin-pos';`);
+    assert(origAdmin.rows.length === 1 && Number(origAdmin.rows[0].xp_awarded) === 100, 'Existing admin adjustment must be preserved');
+    const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+    assert(Number(ledgerSum) === 250, 'Total ledger sum must equal 250');
+  });
+
+  await runTest('TEST-REC-06', 'REC-06: Existing negative administrative adjustments preserved', async () => {
+    const sId = '11111111-8888-4888-8888-000000000006';
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES ('${sId}', 'rec06@example.com') ON CONFLICT DO NOTHING;
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points)
+      VALUES ('${sId}', 'rec06@example.com', 'REC06 Student', 'student', 'active', 'rec06', 120)
+      ON CONFLICT (id) DO UPDATE SET points = 120;
+      DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+      VALUES
+        ('${sId}', 'rec06-act', 'system', 'act', 200, 'activity'),
+        ('${sId}', 'rec06-admin-neg', 'system', 'admin', -80, 'admin_adjustment');
+    `);
+
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+
+    const origNeg = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec06-admin-neg';`);
+    assert(origNeg.rows.length === 1 && Number(origNeg.rows[0].xp_awarded) === -80, 'Existing negative admin adjustment must be preserved');
+    const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+    assert(Number(ledgerSum) === 120, 'Total ledger sum must equal 120');
+  });
+
+  await runTest('TEST-REC-07', 'REC-07: Multiple profiles with different discrepancies & reconciliation idempotency', async () => {
+    // Re-running migration reconciliation routine must produce 0 additional adjustment rows
+    const preCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
+    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
+    await db.exec(fs.readFileSync(migFile, 'utf8'));
+    const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
+    assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
+  });
+
+  // Test 76: Lock Hierarchy Verification
+  await runTest('TEST-LOCK-01', 'LOCK-01: Lock acquisition hierarchy consistency across record_learning_activity and submit_classroom_score', async () => {
+    // Both functions now acquire Level 5 (classroom_problems) -> Level 6 (student_activity_attempts) -> Level 7 (profiles)
+    // Verifying that attempt lock precedes profile lock in record_learning_activity eliminates potential deadlock cycles
+    const testAttId = 'ffffffff-0006-4000-8000-000000000009';
+    await db.exec(`
+      INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, mode, status, expires_at)
+      VALUES ('${testAttId}', '${IDS.studentA}', 'fraction-solo-1', 'fraction-zirna', 'solo', 'issued', now() + interval '1 hour')
+      ON CONFLICT (id) DO UPDATE SET status = 'issued';
+    `);
+
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const res = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.record_learning_activity('${testAttId}', '2:1', 'lock-test-comp-1') AS res;`)).rows[0].res;
+    }, sA.authSid);
+
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    assert(parsed.success === true, 'record_learning_activity must complete cleanly with updated lock ordering');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

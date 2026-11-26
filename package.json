@@ -12,6 +12,7 @@
     "test:security:db": "node scripts/db-security-tests.mjs",
     "test:security:edge": "node scripts/edge-function-tests.mjs",
     "test:dashboard": "node scripts/dashboard-verification-tests.mjs",
+    "test:concurrency:pg": "node scripts/postgres-concurrency-tests.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -32,8 +33,10 @@
     "@electric-sql/pglite": "^0.6.0",
     "@playwright/test": "^1.51.0",
     "@types/node": "^22.14.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
+    "pg": "^8.23.1",
     "typescript": "~5.8.2"
   }
 }
