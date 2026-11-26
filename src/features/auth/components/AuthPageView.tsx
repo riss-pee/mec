@@ -297,7 +297,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                     <input
                       type="text"
                       required
-                      placeholder="e.g. alex.class06"
+                      placeholder="Student Username (e.g. alex.class06)"
                       value={studentUsername}
                       onChange={(e) => setStudentUsername(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs font-bold text-black"

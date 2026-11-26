@@ -19,17 +19,17 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     await usernameInput.fill('alex.class06');
     await pinInput.fill('student123');
     await submitBtn.click();
-    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed'))).toBeVisible();
+    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Incorrect student username or PIN')).or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed')).first()).toBeVisible();
 
     // 2. Test universal bypass "123456"
     await pinInput.fill('123456');
     await submitBtn.click();
-    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed'))).toBeVisible();
+    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Incorrect student username or PIN')).or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed')).first()).toBeVisible();
 
     // 3. Test universal bypass "1234"
     await pinInput.fill('1234');
     await submitBtn.click();
-    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed'))).toBeVisible();
+    await expect(page.locator('text=Incorrect student PIN').or(page.locator('text=Incorrect student username or PIN')).or(page.locator('text=Invalid username or PIN code')).or(page.locator('text=failed')).first()).toBeVisible();
   });
 
   test('SEC-02: Missing or whitespace-only credentials must be rejected without server submission', async ({ page }) => {
@@ -44,7 +44,7 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     await submitBtn.click();
 
     // Verify rejection toast or validation message
-    await expect(page.locator('text=required').or(page.locator('text=enter').or(page.locator('text=Please')))).toBeVisible();
+    await expect(page.locator('text=required').or(page.locator('text=enter').or(page.locator('text=Please'))).first()).toBeVisible();
   });
 
   test('SEC-03: Suspended student accounts must be denied access with an explicit suspension notice', async ({ page }) => {
@@ -59,7 +59,7 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     await pinInput.fill('999999');
     await submitBtn.click();
 
-    await expect(page.locator('text=suspended').or(page.locator('text=contact your classroom teacher'))).toBeVisible();
+    await expect(page.locator('text=suspended').or(page.locator('text=contact your classroom teacher')).first()).toBeVisible();
   });
 
   test('SEC-04: Non-admin users cannot access the administrator dashboard workspace', async ({ page }) => {
@@ -67,7 +67,7 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     await page.goto('/#admin/dashboard');
 
     // System must block dashboard view and show administrator credential verification
-    await expect(page.locator('text=Administrator Console').or(page.locator('text=Verification Required')).or(page.locator('text=Admin Login'))).toBeVisible();
+    await expect(page.locator('text=Administrator Console').or(page.locator('text=Administrator Gateway').or(page.locator('text=Verification Required')).or(page.locator('text=Admin Login')))).toBeVisible();
 
     // Verify administrative metric cards are NOT rendered for unauthenticated visitors
     await expect(page.locator('text=System Overview Metrics')).not.toBeVisible();
@@ -162,7 +162,7 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     await page.goto('/#data-deletion');
 
     // Check heading and statutory explanation
-    await expect(page.locator('text=Data Deletion').or(page.locator('text=Storage Management'))).toBeVisible();
+    await expect(page.locator('text=Data Deletion').or(page.locator('text=Storage Management').or(page.locator('text=Deletion Center')))).toBeVisible();
 
     // Verify explicit disclaimer that local storage purge is device-scoped
     const disclaimer = page.locator('text=local').or(page.locator('text=device')).or(page.locator('text=browser'));

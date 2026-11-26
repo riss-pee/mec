@@ -11,6 +11,7 @@
     "test:e2e:ui": "playwright test --ui",
     "test:security:db": "node scripts/db-security-tests.mjs",
     "test:security:edge": "node scripts/edge-function-tests.mjs",
+    "test:dashboard": "node scripts/dashboard-verification-tests.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

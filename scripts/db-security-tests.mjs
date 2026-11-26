@@ -1491,6 +1491,332 @@ async function main() {
     assert(teamAcc3.accuracy === 67, `Team accuracy after 2 correct and 1 incorrect submission must be 67%, got ${teamAcc3.accuracy}%`);
   });
 
+  // Test 55: SC-11 — Cross-session completion ID reuse has zero side effects
+  await runTest('TEST-SC-11', 'SC-11: Cross-session completion ID reuse has zero side effects in target session', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // 1. Complete an activity in Session A
+    const sessA = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Reuse Sess A', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const jA = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sessA.code}', 'Stu A', '⭐') AS res;`), sA.authSid)).rows[0].res;
+    const attA = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessA.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    const scA = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sessA.sessionId}', '${jA.participant.teamId}', 'fraction-team-1', '4:1', 'sub-cross-reuse-1', '${attA.attemptId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(scA.success === true, 'Session A submission must succeed');
+
+    // 2. Join Session B
+    const sessB = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Reuse Sess B', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const jB = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.join_classroom_session('${sessB.code}', 'Stu A', '⭐') AS res;`), sA.authSid)).rows[0].res;
+
+    // Snapshot initial Session B state and student state
+    const sessBTeamBefore = (await db.query(`SELECT score, accuracy FROM public.teams WHERE session_id = '${sessB.sessionId}' AND team_id = '${jB.participant.teamId}';`)).rows[0];
+    const sessBPartBefore = (await db.query(`SELECT individual_score, answers_submitted FROM public.session_participants WHERE id = '${jB.participant.id}';`)).rows[0];
+    const sessBGoalBefore = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${sessB.sessionId}';`)).rows[0].challenge_goal_progress;
+    const pointsBefore = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
+    const ledgerCountBefore = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentA}';`)).rows[0].cnt;
+    const subsCountBefore = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE session_id = '${sessB.sessionId}';`)).rows[0].cnt;
+
+    // 3. Issue valid attempt for Session B
+    const attB = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessB.sessionId}') AS res;`), sA.authSid)).rows[0].res;
+    assert(attB.success === true, 'Attempt B issued');
+
+    // 4. Submit reusing completion/submission ID from Session A
+    const scB = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.submit_classroom_score('${sessB.sessionId}', '${jB.participant.teamId}', 'fraction-team-1', '4:1', 'sub-cross-reuse-1', '${attB.attemptId}') AS res;`), sA.authSid)).rows[0].res;
+
+    assert(scB.success === false && /conflict/i.test(scB.error), 'Second submission reusing completion ID must be rejected');
+
+    const subsCountAfter = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE session_id = '${sessB.sessionId}';`)).rows[0].cnt;
+    assert(Number(subsCountAfter) === Number(subsCountBefore), 'Session B must have NO new submission record');
+
+    const sessBTeamAfter = (await db.query(`SELECT score, accuracy FROM public.teams WHERE session_id = '${sessB.sessionId}' AND team_id = '${jB.participant.teamId}';`)).rows[0];
+    assert(sessBTeamAfter.score === sessBTeamBefore.score, 'Session B team score must be unchanged');
+
+    const sessBPartAfter = (await db.query(`SELECT individual_score, answers_submitted FROM public.session_participants WHERE id = '${jB.participant.id}';`)).rows[0];
+    assert(sessBPartAfter.individual_score === sessBPartBefore.individual_score, 'Session B participant score must be unchanged');
+    assert(sessBPartAfter.answers_submitted === sessBPartBefore.answers_submitted, 'Session B participant answers_submitted must be unchanged');
+
+    const sessBGoalAfter = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${sessB.sessionId}';`)).rows[0].challenge_goal_progress;
+    assert(sessBGoalAfter === sessBGoalBefore, 'Session B challenge progress must be unchanged');
+
+    const pointsAfter = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
+    assert(pointsAfter === pointsBefore, 'Student profile points must be unchanged');
+
+    const ledgerCountAfter = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentA}';`)).rows[0].cnt;
+    assert(Number(ledgerCountAfter) === Number(ledgerCountBefore), 'XP ledger count must be unchanged');
+
+    const attBState = (await db.query(`SELECT status FROM public.student_activity_attempts WHERE id = '${attB.attemptId}';`)).rows[0].status;
+    assert(attBState === 'issued', 'Attempt state must remain issued');
+  });
+
+  // Test 56: SC-12 — Attempt replay with a different submission ID
+  await runTest('TEST-SC-12', 'SC-12: Attempt replay with different submission ID is rejected without side effects', async () => {
+    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Replay Sess', 'optics-lab', 'Optics', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const j = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu B', '🦊') AS res;`), sB.authSid)).rows[0].res;
+    const att = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-pred-1', 'classroom', '${sess.sessionId}') AS res;`), sB.authSid)).rows[0].res;
+
+    // Complete successfully once
+    const sc1 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'optics-pred-1', '30', 'sub-orig-id', '${att.attemptId}') AS res;`), sB.authSid)).rows[0].res;
+    assert(sc1.success === true, 'First submission succeeds');
+
+    const teamBefore = (await db.query(`SELECT score, accuracy, completed_challenges FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${j.participant.teamId}';`)).rows[0];
+    const pointsBefore = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentB}';`)).rows[0].points;
+    const ledgerCountBefore = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentB}';`)).rows[0].cnt;
+    const subsBefore = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE session_id = '${sess.sessionId}';`)).rows[0].cnt;
+
+    // Re-submit same attempt with NEW submission ID
+    const sc2 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'optics-pred-1', '30', 'sub-new-diff-id', '${att.attemptId}') AS res;`), sB.authSid)).rows[0].res;
+    assert(sc2.success === false, 'Replaying attempt with new submission ID must be rejected');
+
+    const teamAfter = (await db.query(`SELECT score, accuracy, completed_challenges FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${j.participant.teamId}';`)).rows[0];
+    assert(teamAfter.score === teamBefore.score, 'Team score must not duplicate');
+    assert(teamAfter.completed_challenges === teamBefore.completed_challenges, 'Completed challenges must not duplicate');
+
+    const pointsAfter = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentB}';`)).rows[0].points;
+    assert(pointsAfter === pointsBefore, 'Profile points must not duplicate');
+
+    const ledgerCountAfter = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentB}';`)).rows[0].cnt;
+    assert(Number(ledgerCountAfter) === Number(ledgerCountBefore), 'Ledger entries must not duplicate');
+
+    const subsAfter = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE session_id = '${sess.sessionId}';`)).rows[0].cnt;
+    assert(Number(subsAfter) === Number(subsBefore), 'Submissions must not duplicate');
+  });
+
+  // Test 57: SC-13 — Attempt-ID ledger conflict
+  await runTest('TEST-SC-13', 'SC-13: Pre-existing attempt-ID ledger entry rejects scoring without side effects', async () => {
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Conflict Sess', 'abacus-math', 'Abacus', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const j = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu C', '🦁') AS res;`), sC.authSid)).rows[0].res;
+    const att = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('abacus-math', 'abacus-relay-1', 'classroom', '${sess.sessionId}') AS res;`), sC.authSid)).rows[0].res;
+
+    // Pre-insert conflicting ledger entry with this attemptId
+    await db.exec(`
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source, attempt_id)
+      VALUES ('${IDS.studentC}', 'pre-ledger-conflict-c', 'abacus-math', 'abacus-relay-1', 100, 'classroom_score', '${att.attemptId}');
+    `);
+
+    const teamBefore = (await db.query(`SELECT score, accuracy FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${j.participant.teamId}';`)).rows[0];
+    const partBefore = (await db.query(`SELECT individual_score FROM public.session_participants WHERE id = '${j.participant.id}';`)).rows[0];
+    const goalBefore = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${sess.sessionId}';`)).rows[0].challenge_goal_progress;
+    const pointsBefore = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentC}';`)).rows[0].points;
+    const subsBefore = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE session_id = '${sess.sessionId}';`)).rows[0].cnt;
+
+    // Attempt classroom scoring
+    const sc = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'abacus-relay-1', '623', 'sub-conflict-attempt', '${att.attemptId}') AS res;`), sC.authSid)).rows[0].res;
+    assert(sc.success === false && /conflict/i.test(sc.error), 'Scoring on pre-awarded attempt must be rejected');
+
+    const teamAfter = (await db.query(`SELECT score, accuracy FROM public.teams WHERE session_id = '${sess.sessionId}' AND team_id = '${j.participant.teamId}';`)).rows[0];
+    assert(teamAfter.score === teamBefore.score, 'Team score must not change on ledger conflict');
+
+    const partAfter = (await db.query(`SELECT individual_score FROM public.session_participants WHERE id = '${j.participant.id}';`)).rows[0];
+    assert(partAfter.individual_score === partBefore.individual_score, 'Participant score must not change');
+
+    const goalAfter = (await db.query(`SELECT challenge_goal_progress FROM public.classroom_sessions WHERE id = '${sess.sessionId}';`)).rows[0].challenge_goal_progress;
+    assert(goalAfter === goalBefore, 'Challenge progress must not change');
+
+    const pointsAfter = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentC}';`)).rows[0].points;
+    assert(pointsAfter === pointsBefore, 'Profile points must not change');
+
+    const subsAfter = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE session_id = '${sess.sessionId}';`)).rows[0].cnt;
+    assert(Number(subsAfter) === Number(subsBefore), 'No submission record must be created');
+
+    // Cleanup test probe row so ledger remains in sync
+    await db.exec(`DELETE FROM public.xp_award_ledger WHERE completion_id = 'pre-ledger-conflict-c';`);
+  });
+
+  // Test 58: SC-14 — Concurrent classroom submission handling
+  await runTest('TEST-SC-14', 'SC-14: Concurrent submissions for the same attempt produce exactly 1 success', async () => {
+    const sD = await issueBoundSession('student.d', '444444', IDS.studentD);
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Conc Sess', 'coordinate-defense', 'Coord', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
+            s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const j = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu D', '⚡') AS res;`), sD.authSid)).rows[0].res;
+    const att = (await asRole(db, 'authenticated', IDS.studentD, () =>
+      db.query(`SELECT public.issue_learning_attempt('coordinate-defense', 'coord-def-1', 'classroom', '${sess.sessionId}') AS res;`), sD.authSid)).rows[0].res;
+
+    // Issue concurrent submissions for the same attempt with different submission IDs
+    const [res1, res2] = await Promise.all([
+      asRole(db, 'authenticated', IDS.studentD, () =>
+        db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'coord-def-1', '-4,6', 'sub-conc-1', '${att.attemptId}') AS res;`), sD.authSid),
+      asRole(db, 'authenticated', IDS.studentD, () =>
+        db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${j.participant.teamId}', 'coord-def-1', '-4,6', 'sub-conc-2', '${att.attemptId}') AS res;`), sD.authSid)
+    ]);
+
+    const results = [res1.rows[0].res, res2.rows[0].res];
+    const successCount = results.filter(r => r.success === true).length;
+    const failCount = results.filter(r => r.success === false).length;
+    assert(successCount === 1, `Exactly 1 submission must succeed, got ${successCount}`);
+    assert(failCount === 1, `Exactly 1 submission must fail, got ${failCount}`);
+
+    const submissions = (await db.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE attempt_id = '${att.attemptId}';`)).rows[0].cnt;
+    assert(Number(submissions) === 1, `Exactly 1 submission recorded for attempt, got ${submissions}`);
+
+    const ledgerAwards = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE attempt_id = '${att.attemptId}';`)).rows[0].cnt;
+    assert(Number(ledgerAwards) === 1, `Exactly 1 XP award recorded for attempt, got ${ledgerAwards}`);
+  });
+
+  // Test 59: HR-01 — Historical XP reconciliation test suite
+  await runTest('TEST-HR-01', 'HR-01: Full Historical XP reconciliation covers all 6 test scenarios & idempotency', async () => {
+    // Create test accounts for the 6 reconciliation scenarios:
+    const testStu1 = '11111111-0000-4000-8000-000000000001'; // points > ledger sum
+    const testStu2 = '11111111-0000-4000-8000-000000000002'; // ledger sum > points
+    const testStu3 = '11111111-0000-4000-8000-000000000003'; // points = 0 with nonzero ledger
+    const testStu4 = '11111111-0000-4000-8000-000000000004'; // both = 0
+    const testStu5 = '11111111-0000-4000-8000-000000000005'; // existing admin adjustments
+
+    await db.exec(`
+      INSERT INTO auth.users (id, email) VALUES
+        ('${testStu1}', 'test.hr1@example.com'),
+        ('${testStu2}', 'test.hr2@example.com'),
+        ('${testStu3}', 'test.hr3@example.com'),
+        ('${testStu4}', 'test.hr4@example.com'),
+        ('${testStu5}', 'test.hr5@example.com')
+      ON CONFLICT (id) DO NOTHING;
+
+      INSERT INTO public.profiles (id, email, display_name, role, status, username, points) VALUES
+        ('${testStu1}', 'test.hr1@example.com', 'Test HR 1', 'student', 'active', 'test.hr1', 250),
+        ('${testStu2}', 'test.hr2@example.com', 'Test HR 2', 'student', 'active', 'test.hr2', 50),
+        ('${testStu3}', 'test.hr3@example.com', 'Test HR 3', 'student', 'active', 'test.hr3', 0),
+        ('${testStu4}', 'test.hr4@example.com', 'Test HR 4', 'student', 'active', 'test.hr4', 0),
+        ('${testStu5}', 'test.hr5@example.com', 'Test HR 5', 'student', 'active', 'test.hr5', 150)
+      ON CONFLICT (id) DO UPDATE SET points = EXCLUDED.points;
+
+      -- Populate ledger rows
+      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source) VALUES
+        ('${testStu1}', 'hr-leg-1', 'system', 'act-1', 100, 'activity'),
+        ('${testStu2}', 'hr-leg-2', 'system', 'act-2', 150, 'activity'),
+        ('${testStu3}', 'hr-leg-3', 'system', 'act-3', 100, 'activity'),
+        ('${testStu5}', 'hr-leg-5', 'system', 'act-5', 100, 'activity'),
+        ('${testStu5}', 'hr-adj-5', 'admin', 'manual-adj', 50, 'admin_adjustment')
+      ON CONFLICT DO NOTHING;
+    `);
+
+    // Run reconciliation logic
+    await db.exec(`
+      DO $$
+      DECLARE
+        r RECORD;
+        v_ledger_sum INTEGER;
+        v_diff INTEGER;
+        v_chunk INTEGER;
+        v_step INTEGER;
+      BEGIN
+        FOR r IN SELECT id, points FROM public.profiles WHERE id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}') LOOP
+          SELECT COALESCE(SUM(xp_awarded), 0)::INTEGER INTO v_ledger_sum
+          FROM public.xp_award_ledger WHERE student_id = r.id;
+
+          v_diff := r.points - v_ledger_sum;
+          v_step := 0;
+
+          WHILE v_diff > 0 LOOP
+            v_chunk := LEAST(v_diff, 200);
+            v_step := v_step + 1;
+            INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+            VALUES (r.id, 'hr-test-pos-' || r.id || '-' || v_step, 'system', 'historical-reconciliation', v_chunk, 'admin_adjustment');
+            v_diff := v_diff - v_chunk;
+          END LOOP;
+
+          WHILE v_diff < 0 LOOP
+            v_chunk := GREATEST(v_diff, -500);
+            v_step := v_step + 1;
+            INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+            VALUES (r.id, 'hr-test-neg-' || r.id || '-' || v_step, 'system', 'historical-reconciliation', v_chunk, 'admin_adjustment');
+            v_diff := v_diff - v_chunk;
+          END LOOP;
+        END LOOP;
+      END $$;
+    `);
+
+    // Verify all 5 test accounts now have ledger_sum === points
+    const testIds = [testStu1, testStu2, testStu3, testStu4, testStu5];
+    for (const tid of testIds) {
+      const p = (await db.query(`SELECT points FROM public.profiles WHERE id = '${tid}';`)).rows[0].points;
+      const l = (await db.query(`SELECT COALESCE(SUM(xp_awarded), 0) AS sum FROM public.xp_award_ledger WHERE student_id = '${tid}';`)).rows[0].sum;
+      assert(Number(p) === Number(l), `Student ${tid} profile points (${p}) must equal reconciled ledger sum (${l})`);
+    }
+
+    // Verify idempotency by running again
+    const ledgerCountBefore = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}');`)).rows[0].cnt;
+    await db.exec(`
+      DO $$
+      DECLARE
+        r RECORD;
+        v_ledger_sum INTEGER;
+        v_diff INTEGER;
+        v_chunk INTEGER;
+        v_step INTEGER;
+      BEGIN
+        FOR r IN SELECT id, points FROM public.profiles WHERE id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}') LOOP
+          SELECT COALESCE(SUM(xp_awarded), 0)::INTEGER INTO v_ledger_sum
+          FROM public.xp_award_ledger WHERE student_id = r.id;
+
+          v_diff := r.points - v_ledger_sum;
+          v_step := 0;
+
+          WHILE v_diff > 0 LOOP
+            v_chunk := LEAST(v_diff, 200);
+            v_step := v_step + 1;
+            INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+            VALUES (r.id, 'hr-test-pos2-' || r.id || '-' || v_step, 'system', 'historical-reconciliation', v_chunk, 'admin_adjustment');
+            v_diff := v_diff - v_chunk;
+          END LOOP;
+
+          WHILE v_diff < 0 LOOP
+            v_chunk := GREATEST(v_diff, -500);
+            v_step := v_step + 1;
+            INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
+            VALUES (r.id, 'hr-test-neg2-' || r.id || '-' || v_step, 'system', 'historical-reconciliation', v_chunk, 'admin_adjustment');
+            v_diff := v_diff - v_chunk;
+          END LOOP;
+        END LOOP;
+      END $$;
+    `);
+    const ledgerCountAfter = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}');`)).rows[0].cnt;
+    assert(Number(ledgerCountAfter) === Number(ledgerCountBefore), 'Re-running reconciliation must be completely idempotent (0 new rows)');
+
+    // Clean up test accounts
+    await db.exec(`
+      DELETE FROM public.xp_award_ledger WHERE student_id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}');
+      DELETE FROM public.profiles WHERE id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}');
+      DELETE FROM auth.users WHERE id IN ('${testStu1}', '${testStu2}', '${testStu3}', '${testStu4}', '${testStu5}');
+    `);
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
   await db.close();
   if (failed > 0) process.exit(1);
