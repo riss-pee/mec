@@ -432,9 +432,16 @@ export const joinSessionWithCode = async (
  */
 export const submitTeamAnswer = async (
   teamId: TeamId,
-  payload: { problemId: string; answer: string; submissionId?: string; sessionId?: string },
+  payload: {
+    problemId: string;
+    answer: string;
+    submissionId?: string;
+    sessionId?: string;
+    attemptId?: string;
+    mode?: 'classroom';
+  },
   participantId?: string
-): Promise<ClassroomSession & { lastIsCorrect?: boolean; lastPointsAwarded?: number }> => {
+): Promise<ClassroomSession & { lastIsCorrect?: boolean; lastPointsAwarded?: number; lastXpAwarded?: number; attemptId?: string }> => {
   const resolvedSessionId = payload.sessionId || activeCloudSessionId || undefined;
   const resolvedTeamId = (isSupabaseConfigured && activeCloudTeamId) ? activeCloudTeamId : teamId;
   const resolvedProblemId = payload.problemId;
@@ -448,12 +455,17 @@ export const submitTeamAnswer = async (
       throw new Error('Session ID, problem ID, and answer are required for score submission.');
     }
 
+    if (!payload.attemptId) {
+      throw new Error('Authoritative learning attempt ID is required for score submission.');
+    }
+
     const { data, error } = await supabase.rpc('submit_classroom_score', {
       p_session_id: resolvedSessionId,
       p_team_id: resolvedTeamId,
       p_problem_id: resolvedProblemId,
       p_answer: resolvedAnswer,
       p_submission_id: resolvedSubmissionId,
+      p_attempt_id: payload.attemptId,
     });
 
     if (error || !data || !data.success) {
@@ -467,6 +479,8 @@ export const submitTeamAnswer = async (
         ...updated,
         lastIsCorrect: Boolean(data.isCorrect),
         lastPointsAwarded: Number(data.pointsAwarded ?? 0),
+        lastXpAwarded: Number(data.xpAwarded ?? 0),
+        attemptId: payload.attemptId,
       };
     }
   }
@@ -502,7 +516,13 @@ export const submitTeamAnswer = async (
     }
 
     broadcastSessionUpdate(current);
-    return current;
+    return {
+      ...current,
+      lastIsCorrect: isCorrect,
+      lastPointsAwarded: points,
+      lastXpAwarded: points,
+      attemptId: payload.attemptId,
+    };
   }
 
   throw new Error('Service unavailable: Score cannot be submitted.');

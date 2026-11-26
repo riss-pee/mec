@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Trophy, Users, Check, ArrowRight, Sparkles, MessageSquare } from 'lucide-react';
 import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
-import { recordCompletedActivity } from '../../dashboard/services/progressService';
+import { issueLearningAttempt } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
 interface FractionTeamChallengeProps {
@@ -21,29 +21,29 @@ export const FractionTeamChallenge: React.FC<FractionTeamChallengeProps> = ({ on
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `frac_${Date.now()}`;
     const activeSessionId = getActiveCloudSessionId();
 
+    if (!activeSessionId) {
+      toast.error('Active classroom session is required to submit challenge.');
+      return;
+    }
+
     try {
+      // 1. Issue canonical server attempt for classroom mode
+      const attempt = await issueLearningAttempt('fraction-zirna', 'fraction-team-1', 'classroom', activeSessionId);
+
+      // 2. Submit team answer with canonical attempt ID (server authoritatively evaluates and awards team & student XP)
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'fraction-team-1',
         answer,
         submissionId,
-        sessionId: activeSessionId || undefined,
-      });
-
-      const xpRes = await recordCompletedActivity({
-        moduleId: 'fraction-zirna',
-        activityId: 'fraction-team-1',
-        answer,
-        completionId: `xp_${submissionId}`,
+        sessionId: activeSessionId,
+        attemptId: attempt.attemptId,
         mode: 'classroom',
-        sessionId: activeSessionId || undefined,
-        moduleTitle: 'Fraction Zirna Playground',
-        activityName: 'Classroom Pizza Relay: 1/4 Equal Division',
-        category: 'classroom',
       });
 
       setIsSubmitted(true);
-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
-      toast.success(xpRes.isCorrect ? `Team solution verified! +${awarded} XP awarded.` : 'Solution recorded (0 XP).');
+      const isCorrect = Boolean(sessRes.lastIsCorrect);
+      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
+      toast.success(isCorrect ? `Team solution verified! +${awarded} XP awarded.` : 'Solution recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit solution.');
     }

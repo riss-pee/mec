@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Trophy, Sparkles } from 'lucide-react';
 import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
-import { recordCompletedActivity } from '../../dashboard/services/progressService';
+import { issueLearningAttempt } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
 export const TeamSymmetryChallenge: React.FC = () => {
@@ -25,29 +25,29 @@ export const TeamSymmetryChallenge: React.FC = () => {
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sym_${Date.now()}`;
     const activeSessionId = getActiveCloudSessionId();
 
+    if (!activeSessionId) {
+      toast.error('Active classroom session is required to submit challenge.');
+      return;
+    }
+
     try {
+      // 1. Issue canonical server attempt for classroom mode
+      const attempt = await issueLearningAttempt('symmetry-match', 'symmetry-team-1', 'classroom', activeSessionId);
+
+      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'symmetry-team-1',
         answer,
         submissionId,
-        sessionId: activeSessionId || undefined,
-      });
-
-      const xpRes = await recordCompletedActivity({
-        moduleId: 'symmetry-match',
-        activityId: 'symmetry-team-1',
-        answer,
-        completionId: `xp_${submissionId}`,
+        sessionId: activeSessionId,
+        attemptId: attempt.attemptId,
         mode: 'classroom',
-        sessionId: activeSessionId || undefined,
-        moduleTitle: 'Symmetry Mirror Match',
-        activityName: 'Team Symmetry Reflection: Level 14',
-        category: 'classroom',
       });
 
       setIsSubmitted(true);
-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
-      toast.success(xpRes.isCorrect ? `Team symmetry puzzle verified! +${awarded} XP` : 'Symmetry submission recorded (0 XP).');
+      const isCorrect = Boolean(sessRes.lastIsCorrect);
+      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
+      toast.success(isCorrect ? `Team symmetry puzzle verified! +${awarded} XP` : 'Symmetry submission recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit symmetry puzzle.');
     }

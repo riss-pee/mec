@@ -234,7 +234,7 @@ export interface RecordActivityRequest {
   activityId: string;
   answer: string;
   completionId: string;
-  mode?: 'solo' | 'classroom';
+  mode: 'solo' | 'classroom';
   attemptId?: string;
   sessionId?: string | null;
   moduleTitle?: string;
@@ -247,7 +247,7 @@ export interface RecordActivityResult {
   isCorrect: boolean;
   xpAwarded: number;
   totalPoints?: number;
-  mode?: 'solo' | 'classroom';
+  mode: 'solo' | 'classroom';
 }
 
 export const issueLearningAttempt = async (
@@ -299,8 +299,20 @@ export const recordCompletedActivity = async (
   req: RecordActivityRequest
 ): Promise<RecordActivityResult> => {
   if (isSupabaseConfigured && supabase) {
-    const resolvedSessionId = req.sessionId !== undefined ? req.sessionId : getActiveCloudSessionId();
-    const resolvedMode: 'solo' | 'classroom' = req.mode || (resolvedSessionId ? 'classroom' : 'solo');
+    if (req.mode === 'classroom') {
+      if (!req.sessionId) {
+        throw new Error('Classroom session ID is required for classroom mode.');
+      }
+    } else if (req.mode === 'solo') {
+      if (req.sessionId) {
+        throw new Error('Solo mode cannot accept a classroom session ID.');
+      }
+    } else {
+      throw new Error('Explicit activity mode must be either "solo" or "classroom".');
+    }
+
+    const resolvedSessionId = req.mode === 'classroom' ? req.sessionId : null;
+    const resolvedMode = req.mode;
 
     const attemptId =
       req.attemptId ||
@@ -368,7 +380,7 @@ export const recordCompletedActivity = async (
         }
       }
     }
-    return { item: fullItem, isCorrect, xpAwarded };
+    return { item: fullItem, isCorrect, xpAwarded, mode: req.mode };
   }
 
   throw new Error('Progress service unavailable: Cloud connection required.');
@@ -457,25 +469,25 @@ export const fetchAuthoritativeProgress = async (): Promise<{
     weeklyMinutes.push(row?.minutes_spent || 0);
   }
 
-  // Authoritative calculations: only count activities where score > 0 as completed
-  const completedFromLogs = activityLogs.filter((a) => a.score > 0).length;
-  const attemptedFromLogs = activityLogs.length;
+  // Authoritative calculations: strictly derived from get_student_progress_summary RPC
+  // Never falls back to latest 50 logs or profile points when ledger summary fails
+  const isSummaryValid = Boolean(summary && summary.success === true);
 
-  const totalChallengesCompleted = summary?.success && typeof summary.totalChallengesCompleted === 'number'
+  const totalChallengesCompleted = isSummaryValid && typeof summary.totalChallengesCompleted === 'number'
     ? summary.totalChallengesCompleted
-    : completedFromLogs;
-  const totalChallengesAttempted = summary?.success && typeof summary.totalChallengesAttempted === 'number'
+    : 0;
+  const totalChallengesAttempted = isSummaryValid && typeof summary.totalChallengesAttempted === 'number'
     ? summary.totalChallengesAttempted
-    : attemptedFromLogs;
-  const totalChallengesFailed = summary?.success && typeof summary.totalChallengesFailed === 'number'
+    : 0;
+  const totalChallengesFailed = isSummaryValid && typeof summary.totalChallengesFailed === 'number'
     ? summary.totalChallengesFailed
-    : (totalChallengesAttempted - totalChallengesCompleted);
-  const totalPoints = summary?.success && typeof summary.totalPoints === 'number'
+    : 0;
+  const totalPoints = isSummaryValid && typeof summary.totalPoints === 'number'
     ? summary.totalPoints
-    : (prof?.points ?? 0);
-  const estimatedLearningMinutes = summary?.success && typeof summary.estimatedLearningMinutes === 'number'
+    : 0;
+  const estimatedLearningMinutes = isSummaryValid && typeof summary.estimatedLearningMinutes === 'number'
     ? summary.estimatedLearningMinutes
-    : (totalChallengesCompleted * 5);
+    : 0;
 
   return {
     achievements,
@@ -490,6 +502,7 @@ export const fetchAuthoritativeProgress = async (): Promise<{
       totalPoints,
       estimatedLearningMinutes,
       isEstimatedTime: true,
+      metricsUnavailable: !isSummaryValid,
     },
   };
 };

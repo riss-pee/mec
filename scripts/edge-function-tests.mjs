@@ -82,15 +82,25 @@ async function main() {
     assert(!src.includes('student123'), 'Universal bypass student123 must not appear in AuthModal');
   });
 
-  // 5. Verify all 7 multiplayer modules supply explicit mode: 'classroom' and activeSessionId
-  await runTest('MOD-02', 'All 7 multiplayer modules supply explicit mode: "classroom" and activeSessionId to progressService', async () => {
+  // 5. Verify all 7 multiplayer modules supply explicit mode: 'classroom', canonical attemptId and activeSessionId
+  await runTest('MOD-02', 'All 7 multiplayer modules use canonical attemptId and explicit mode: "classroom"', async () => {
     for (const mod of expectedModules) {
       const p = path.resolve(process.cwd(), 'src/features/multiplayer/modules', mod.file);
       const src = fs.readFileSync(p, 'utf8');
       assert(src.includes("mode: 'classroom'"), `${mod.file} must pass explicit mode: 'classroom'`);
+      assert(src.includes('issueLearningAttempt('), `${mod.file} must call issueLearningAttempt before submission`);
+      assert(src.includes('attemptId: attempt.attemptId'), `${mod.file} must pass canonical attemptId to submitTeamAnswer`);
       assert(src.includes('getActiveCloudSessionId()') || src.includes('activeSessionId'), `${mod.file} must resolve activeSessionId from classroomService`);
       assert(src.includes('sessionId: activeSessionId'), `${mod.file} must pass sessionId: activeSessionId`);
+      assert(!src.includes('recordCompletedActivity('), `${mod.file} must not call recordCompletedActivity (unified lifecycle)`);
     }
+  });
+
+  // 6. Verify submitTeamAnswer requires canonical attemptId and does not accept missing attemptId in production
+  await runTest('MOD-03', 'submitTeamAnswer service enforces mandatory attemptId and session validation', async () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/features/classroom/services/classroomService.ts'), 'utf8');
+    assert(src.includes("if (!payload.attemptId)"), 'submitTeamAnswer must check payload.attemptId');
+    assert(src.includes("p_attempt_id: payload.attemptId"), 'submitTeamAnswer must pass p_attempt_id to submit_classroom_score');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

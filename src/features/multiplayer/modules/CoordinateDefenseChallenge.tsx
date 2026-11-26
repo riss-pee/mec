@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Crosshair, Target, ShieldCheck } from 'lucide-react';
 import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
-import { recordCompletedActivity } from '../../dashboard/services/progressService';
+import { issueLearningAttempt } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
 export const CoordinateDefenseChallenge: React.FC = () => {
@@ -14,29 +14,29 @@ export const CoordinateDefenseChallenge: React.FC = () => {
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `coord_${Date.now()}`;
     const activeSessionId = getActiveCloudSessionId();
 
+    if (!activeSessionId) {
+      toast.error('Active classroom session is required to submit challenge.');
+      return;
+    }
+
     try {
+      // 1. Issue canonical server attempt for classroom mode
+      const attempt = await issueLearningAttempt('coordinate-defense', 'coord-def-1', 'classroom', activeSessionId);
+
+      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'coord-def-1',
         answer,
         submissionId,
-        sessionId: activeSessionId || undefined,
-      });
-
-      const xpRes = await recordCompletedActivity({
-        moduleId: 'coordinate-defense',
-        activityId: 'coord-def-1',
-        answer,
-        completionId: `xp_${submissionId}`,
+        sessionId: activeSessionId,
+        attemptId: attempt.attemptId,
         mode: 'classroom',
-        sessionId: activeSessionId || undefined,
-        moduleTitle: 'Coordinate Cannon Defense',
-        activityName: 'Quadrant II Artillery Defense Target (-4, +6)',
-        category: 'classroom',
       });
 
       setIsSubmitted(true);
-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
-      toast.success(xpRes.isCorrect ? `Coordinate target verified! +${awarded} XP` : 'Coordinate submission recorded (0 XP).');
+      const isCorrect = Boolean(sessRes.lastIsCorrect);
+      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
+      toast.success(isCorrect ? `Coordinate target verified! +${awarded} XP` : 'Coordinate submission recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit coordinates.');
     }

@@ -55,4 +55,5 @@ export interface StudentAnalytics {
   totalPoints: number;
   estimatedLearningMinutes?: number;
   isEstimatedTime?: boolean;
+  metricsUnavailable?: boolean;
 }

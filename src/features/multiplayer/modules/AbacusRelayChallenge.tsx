@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Trophy, Sparkles, ArrowRight } from 'lucide-react';
 import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
-import { recordCompletedActivity } from '../../dashboard/services/progressService';
+import { issueLearningAttempt } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
 export const AbacusRelayChallenge: React.FC = () => {
@@ -16,29 +16,29 @@ export const AbacusRelayChallenge: React.FC = () => {
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `abacus_${Date.now()}`;
     const activeSessionId = getActiveCloudSessionId();
 
+    if (!activeSessionId) {
+      toast.error('Active classroom session is required to submit challenge.');
+      return;
+    }
+
     try {
+      // 1. Issue canonical server attempt for classroom mode
+      const attempt = await issueLearningAttempt('abacus-math', 'abacus-relay-1', 'classroom', activeSessionId);
+
+      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'abacus-relay-1',
         answer,
         submissionId,
-        sessionId: activeSessionId || undefined,
-      });
-
-      const xpRes = await recordCompletedActivity({
-        moduleId: 'abacus-math',
-        activityId: 'abacus-relay-1',
-        answer,
-        completionId: `xp_${submissionId}`,
+        sessionId: activeSessionId,
+        attemptId: attempt.attemptId,
         mode: 'classroom',
-        sessionId: activeSessionId || undefined,
-        moduleTitle: 'Interactive Abacus Studio',
-        activityName: 'Abacus Relay: 348 + 275 = 623',
-        category: 'classroom',
       });
 
       setIsSubmitted(true);
-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
-      toast.success(xpRes.isCorrect ? `Abacus Relay verified! +${awarded} XP` : 'Abacus Relay submission recorded (0 XP).');
+      const isCorrect = Boolean(sessRes.lastIsCorrect);
+      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
+      toast.success(isCorrect ? `Abacus Relay verified! +${awarded} XP` : 'Abacus Relay submission recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit Abacus Relay.');
     }

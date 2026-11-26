@@ -17,7 +17,8 @@ import {
   ArrowUpRight,
   TrendingUp,
   Layers,
-  ChevronRight
+  ChevronRight,
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { 
@@ -133,12 +134,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
+            {/* Authoritative Metrics Status Alert */}
+            {analytics.metricsUnavailable && (
+              <div className="w-full mb-3 p-3 bg-amber-50 border-2 border-amber-600 rounded-xl font-mono text-xs text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Authoritative ledger metrics currently unavailable from server. Showing verified local state only.</span>
+              </div>
+            )}
+
             {/* Quick Metrics Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full lg:w-auto font-mono">
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
                 <div className="flex items-center justify-center gap-1 text-amber-500 font-black text-base sm:text-lg">
                   <Flame className="w-4 h-4 fill-amber-500" />
-                  <span>{user?.streakDays || 5}</span>
+                  <span>{user?.streakDays ?? 0}</span>
                 </div>
                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Day Streak</div>
               </div>
@@ -146,7 +155,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
                 <div className="flex items-center justify-center gap-1 text-emerald-600 font-black text-base sm:text-lg">
                   <Trophy className="w-4 h-4" />
-                  <span>{analytics.totalPoints || user?.points || 0}</span>
+                  <span>{analytics.metricsUnavailable ? '—' : (analytics.totalPoints ?? 0)}</span>
                 </div>
                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Authoritative XP</div>
               </div>
@@ -154,9 +163,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center" title="Estimated time calculated from completed STEM challenges (5 min per completion)">
                 <div className="flex items-center justify-center gap-1 text-blue-600 font-black text-base sm:text-lg">
                   <Clock className="w-4 h-4" />
-                  <span>{Math.round((analytics.estimatedLearningMinutes || user?.totalLearningMinutes || 0) / 60)}h</span>
+                  <span>{analytics.metricsUnavailable ? '—' : `${Math.round((analytics.estimatedLearningMinutes ?? 0) / 60)}h (est.)`}</span>
                 </div>
-                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">STEM Time*</div>
+                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">STEM Time (est.)*</div>
               </div>
 
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
@@ -165,6 +174,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <span>{unlockedCount}/8</span>
                 </div>
                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Badges</div>
+              </div>
+            </div>
+
+            {/* Authoritative Lifetime Challenge Counts */}
+            <div className="w-full mt-3 p-3 bg-white border-2 border-black rounded-xl font-mono text-xs flex flex-wrap items-center justify-between gap-4">
+              <span className="font-bold text-slate-700 uppercase tracking-tight">Challenge Lifecycle Ledger:</span>
+              <div className="flex items-center gap-4 text-xs font-black">
+                <span className="text-slate-800">
+                  Attempted: <span className="underline">{analytics.metricsUnavailable ? '—' : (analytics.totalChallengesAttempted ?? 0)}</span>
+                </span>
+                <span className="text-emerald-700">
+                  Completed: <span className="underline">{analytics.metricsUnavailable ? '—' : (analytics.totalChallengesCompleted ?? 0)}</span>
+                </span>
+                <span className="text-rose-700">
+                  Failed: <span className="underline">{analytics.metricsUnavailable ? '—' : (analytics.totalChallengesFailed ?? 0)}</span>
+                </span>
               </div>
             </div>
           </div>

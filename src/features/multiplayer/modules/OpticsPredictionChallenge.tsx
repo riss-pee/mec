@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Atom, Sparkles, Sun } from 'lucide-react';
 import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
-import { recordCompletedActivity } from '../../dashboard/services/progressService';
+import { issueLearningAttempt } from '../../dashboard/services/progressService';
 import { toast } from 'sonner';
 
 export const OpticsPredictionChallenge: React.FC = () => {
@@ -13,29 +13,29 @@ export const OpticsPredictionChallenge: React.FC = () => {
     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `optics_${Date.now()}`;
     const activeSessionId = getActiveCloudSessionId();
 
+    if (!activeSessionId) {
+      toast.error('Active classroom session is required to submit challenge.');
+      return;
+    }
+
     try {
+      // 1. Issue canonical server attempt for classroom mode
+      const attempt = await issueLearningAttempt('optics-lab', 'optics-pred-1', 'classroom', activeSessionId);
+
+      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
       const sessRes = await submitTeamAnswer('alpha', {
         problemId: 'optics-pred-1',
         answer: prediction,
         submissionId,
-        sessionId: activeSessionId || undefined,
-      });
-
-      const xpRes = await recordCompletedActivity({
-        moduleId: 'optics-lab',
-        activityId: 'optics-pred-1',
-        answer: prediction,
-        completionId: `xp_${submissionId}`,
+        sessionId: activeSessionId,
+        attemptId: attempt.attemptId,
         mode: 'classroom',
-        sessionId: activeSessionId || undefined,
-        moduleTitle: 'Ray Tracing Optics Lab',
-        activityName: 'Scientific Ray Prediction: Lens Formula 1/f = 1/v - 1/u',
-        category: 'physics',
       });
 
       setIsRevealed(true);
-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
-      toast.success(xpRes.isCorrect ? `Simulation verified! +${awarded} XP awarded.` : 'Prediction recorded (0 XP).');
+      const isCorrect = Boolean(sessRes.lastIsCorrect);
+      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
+      toast.success(isCorrect ? `Simulation verified! +${awarded} XP awarded.` : 'Prediction recorded (0 XP).');
     } catch (err: any) {
       toast.error(err.message || 'Unable to submit optics prediction.');
     }
