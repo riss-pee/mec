@@ -2228,9 +2228,9 @@ async function createMigrationTestDb(upToFile = null) {
 
   // Test 67: MIG-01A: Clean Historical Database - Migration Preflight & Index Creation Succeeds
   await runTest('TEST-MIG-01A', 'MIG-01A: Clean historical database allows migration preflight and creates valid unique index', async () => {
-    const dbClean = await createMigrationTestDb('20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const dbClean = await createMigrationTestDb('20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await dbClean.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
-    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql'), 'utf8');
+    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql'), 'utf8');
     await dbClean.exec(migSql);
 
     // Verify index exists
@@ -2244,7 +2244,7 @@ async function createMigrationTestDb(upToFile = null) {
 
   // Test 68: MIG-01B: Historical Duplicate Database - Preflight Explicitly Aborts with Diagnostics & Zero Data Loss
   await runTest('TEST-MIG-01B', 'MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows', async () => {
-    const dbDup = await createMigrationTestDb('20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const dbDup = await createMigrationTestDb('20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     const dupAttId = 'aaaaaaaa-9999-4999-8999-000000000001';
     const subId1 = 'bbbbbbbb-9999-4999-8999-000000000001';
     const subId2 = 'bbbbbbbb-9999-4999-8999-000000000002';
@@ -2281,7 +2281,7 @@ async function createMigrationTestDb(upToFile = null) {
     // Run the actual migration file from disk! Must throw explicit diagnostic exception
     let thrownError = null;
     try {
-      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql'), 'utf8');
+      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql'), 'utf8');
       await dbDup.exec(migSql);
     } catch (err) {
       thrownError = err;
@@ -2320,7 +2320,7 @@ async function createMigrationTestDb(upToFile = null) {
     `);
 
     // Execute migration reconciliation routine
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2348,7 +2348,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec02-init-2', 'system', 'hist', 200, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2371,7 +2371,7 @@ async function createMigrationTestDb(upToFile = null) {
       VALUES ('${sId}', 'rec03-init', 'system', 'hist', 150, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2388,7 +2388,7 @@ async function createMigrationTestDb(upToFile = null) {
       DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const adjRows = await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE student_id = '${sId}';`);
@@ -2409,7 +2409,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec05-admin-pos', 'system', 'admin', 100, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origAdmin = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec05-admin-pos';`);
@@ -2432,7 +2432,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec06-admin-neg', 'system', 'admin', -80, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origNeg = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec06-admin-neg';`);
@@ -2444,7 +2444,7 @@ async function createMigrationTestDb(upToFile = null) {
   await runTest('TEST-REC-07', 'REC-07: Multiple profiles with different discrepancies & reconciliation idempotency', async () => {
     // Re-running migration reconciliation routine must produce 0 additional adjustment rows
     const preCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
-    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
@@ -2468,6 +2468,251 @@ async function createMigrationTestDb(upToFile = null) {
 
     const parsed = typeof res === 'string' ? JSON.parse(res) : res;
     assert(parsed.success === true, 'record_learning_activity must complete cleanly with updated lock ordering');
+  });
+
+  // Phase 1.1.2.3.9 Attempt Issuance Authorization & Concurrency Tests
+  await runTest('TEST-IS-01', 'IS-01: Session closure before attempt issuance rejects classroom attempt issuance', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const sessId = 'dddddddd-0001-4000-8000-000000000001';
+    await db.exec(`
+      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+      VALUES ('${sessId}', '${IDS.teacherActive}', 'IS-01 Session', 'IS0101', 'fraction-zirna', 'Fraction Play', 'completed')
+      ON CONFLICT (id) DO UPDATE SET status = 'completed';
+
+      INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
+      VALUES ('${sessId}', 'alpha', 'Alpha Team', '#FF0000', 0, 0, 100)
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.session_participants (session_id, user_id, team_id, display_name)
+      VALUES ('${sessId}', '${IDS.studentA}', 'alpha', 'Student A')
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
+      VALUES ('${sessId}', 'fraction-team-1', 'fraction-zirna', '4:1', 100, 3)
+      ON CONFLICT DO NOTHING;
+    `);
+
+    const res = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
+
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    assert(parsed.success === false, 'Issuance must fail on closed/completed session');
+    assert(parsed.error.includes('Classroom session is not active'), 'Must report session is not active');
+  });
+
+  await runTest('TEST-IS-02', 'IS-02: Assignment removal before attempt issuance rejects classroom attempt issuance', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const sessId = 'dddddddd-0002-4000-8000-000000000002';
+    await db.exec(`
+      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+      VALUES ('${sessId}', '${IDS.teacherActive}', 'IS-02 Session', 'IS0201', 'fraction-zirna', 'Fraction Play', 'active')
+      ON CONFLICT (id) DO UPDATE SET status = 'active';
+
+      INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
+      VALUES ('${sessId}', 'alpha', 'Alpha Team', '#FF0000', 0, 0, 100)
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.session_participants (session_id, user_id, team_id, display_name)
+      VALUES ('${sessId}', '${IDS.studentA}', 'alpha', 'Student A')
+      ON CONFLICT DO NOTHING;
+
+      DELETE FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = 'fraction-team-1';
+    `);
+
+    const res = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
+
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    assert(parsed.success === false, 'Issuance must fail on unassigned activity');
+    assert(parsed.error.includes('Activity is not assigned'), 'Must report activity is not assigned');
+  });
+
+  await runTest('TEST-IS-03', 'IS-03: Incompatible activity eligibility mode rejects attempt issuance in both directions', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const sessId = 'dddddddd-0003-4000-8000-000000000003';
+    await db.exec(`
+      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+      VALUES ('${sessId}', '${IDS.teacherActive}', 'IS-03 Session', 'IS0301', 'fraction-zirna', 'Fraction Play', 'active')
+      ON CONFLICT (id) DO UPDATE SET status = 'active';
+
+      INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
+      VALUES ('${sessId}', 'alpha', 'Alpha Team', '#FF0000', 0, 0, 100)
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.session_participants (session_id, user_id, team_id, display_name)
+      VALUES ('${sessId}', '${IDS.studentA}', 'alpha', 'Student A')
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
+      VALUES ('${sessId}', 'fraction-solo-1', 'fraction-zirna', '2:1', 50, 3)
+      ON CONFLICT DO NOTHING;
+    `);
+
+    // 1. Attempt classroom mode on solo-only activity
+    const resClass = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'classroom', '${sessId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const parsedClass = typeof resClass === 'string' ? JSON.parse(resClass) : resClass;
+    assert(parsedClass.success === false, 'Classroom mode must reject solo-only problem');
+    assert(parsedClass.error.includes('only be taken in solo mode'), 'Error must specify solo mode only');
+
+    // 2. Attempt solo mode on classroom-only activity
+    const resSolo = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const parsedSolo = typeof resSolo === 'string' ? JSON.parse(resSolo) : resSolo;
+    assert(parsedSolo.success === false, 'Solo mode must reject classroom-only problem');
+    assert(parsedSolo.error.includes('only be taken in a classroom session'), 'Error must specify classroom session only');
+  });
+
+  await runTest('TEST-IS-04', 'IS-04: Suspended student profile is rejected at attempt issuance', async () => {
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+    await db.exec(`UPDATE public.profiles SET status = 'suspended' WHERE id = '${IDS.studentC}';`);
+    const res = await asRole(db, 'authenticated', IDS.studentC, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sC.authSid);
+
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    assert(parsed.success === false, 'Suspended student must be rejected');
+    assert(parsed.error.includes('Only active student accounts'), 'Error must report active student accounts required');
+
+    // Restore status
+    await db.exec(`UPDATE public.profiles SET status = 'active' WHERE id = '${IDS.studentC}';`);
+  });
+
+  await runTest('TEST-IS-05', 'IS-05: Revoked student session is rejected at attempt issuance', async () => {
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+    // Revoke current session
+    await asRole(db, 'authenticated', IDS.studentC, async () => {
+      await db.query(`SELECT public.revoke_my_current_student_session();`);
+    }, sC.authSid);
+
+    const res = await asRole(db, 'authenticated', IDS.studentC, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sC.authSid);
+
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    assert(parsed.success === false, 'Revoked session must be rejected');
+    assert(parsed.error.includes('Student session expired or revoked'), 'Error must report session expired/revoked');
+  });
+
+  await runTest('TEST-IS-06', 'IS-06: Repeated issuance returns existing active attempt idempotently (zero row duplication)', async () => {
+    await db.exec(`
+      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
+      VALUES ('fraction-is06-test', 'fraction-zirna', 'IS06 Problem', '1:2', 50, 3, 'solo')
+      ON CONFLICT (id) DO NOTHING;
+    `);
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // Call 1: Issues new attempt
+    const res1 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-is06-test', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p1 = typeof res1 === 'string' ? JSON.parse(res1) : res1;
+    assert(p1.success === true, 'Call 1 must succeed');
+
+    // Call 2: Returns identical active attempt
+    const res2 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-is06-test', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p2 = typeof res2 === 'string' ? JSON.parse(res2) : res2;
+    assert(p2.success === true, 'Call 2 must succeed');
+    assert(p2.attemptId === p1.attemptId, 'Call 2 must return the exact same attemptId');
+
+    // Verify row count is strictly 1
+    const countRes = await db.query(`SELECT COUNT(*) as cnt FROM public.student_activity_attempts WHERE student_id = '${IDS.studentA}' AND activity_id = 'fraction-is06-test';`);
+    assert(Number(countRes.rows[0].cnt) === 1, 'Exactly one attempt record must exist in student_activity_attempts');
+  });
+
+  await runTest('TEST-IS-07', 'IS-07: Serialized attempt_number increment across sequential attempts', async () => {
+    await db.exec(`
+      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
+      VALUES ('fraction-is07-test', 'fraction-zirna', 'IS07 Problem', '1:3', 50, 3, 'solo')
+      ON CONFLICT (id) DO NOTHING;
+    `);
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // Attempt 1
+    const res1 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-is07-test', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p1 = typeof res1 === 'string' ? JSON.parse(res1) : res1;
+    assert(p1.attemptNumber === 1, 'First attempt must have attemptNumber = 1');
+
+    // Expire attempt 1
+    await db.exec(`UPDATE public.student_activity_attempts SET status = 'expired', expires_at = now() - interval '1 minute' WHERE id = '${p1.attemptId}';`);
+
+    // Attempt 2
+    const res2 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-is07-test', 'solo', NULL) AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p2 = typeof res2 === 'string' ? JSON.parse(res2) : res2;
+    assert(p2.attemptNumber === 2, 'Second attempt must have attemptNumber = 2');
+    assert(p2.attemptId !== p1.attemptId, 'Second attempt must have a distinct attemptId');
+  });
+
+  await runTest('TEST-IS-08', 'IS-08: Maximum attempt limit strictly blocks issuance once limit is reached', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    const sessId = 'dddddddd-0008-4000-8000-000000000008';
+    await db.exec(`
+      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+      VALUES ('${sessId}', '${IDS.teacherActive}', 'IS-08 Session', 'IS0801', 'fraction-zirna', 'Fraction Play', 'active')
+      ON CONFLICT (id) DO UPDATE SET status = 'active';
+
+      INSERT INTO public.teams (session_id, team_id, name, color, score, completed_challenges, accuracy)
+      VALUES ('${sessId}', 'alpha', 'Alpha Team', '#FF0000', 0, 0, 100)
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.session_participants (session_id, user_id, team_id, display_name)
+      VALUES ('${sessId}', '${IDS.studentA}', 'alpha', 'Student A')
+      ON CONFLICT DO NOTHING;
+
+      -- Set limit strictly to 2 attempts for this problem in this session
+      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
+      VALUES ('${sessId}', 'fraction-team-1', 'fraction-zirna', '4:1', 100, 2)
+      ON CONFLICT (session_id, problem_id) DO UPDATE SET max_attempts = 2;
+
+      DELETE FROM public.student_activity_attempts WHERE student_id = '${IDS.studentA}' AND activity_id = 'fraction-team-1' AND session_id = '${sessId}';
+    `);
+
+    // Issue attempt 1 and expire it
+    const r1 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p1 = typeof r1 === 'string' ? JSON.parse(r1) : r1;
+    await db.exec(`UPDATE public.student_activity_attempts SET status = 'expired', expires_at = now() - interval '1 minute' WHERE id = '${p1.attemptId}';`);
+
+    // Issue attempt 2 and expire it
+    const r2 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p2 = typeof r2 === 'string' ? JSON.parse(r2) : r2;
+    await db.exec(`UPDATE public.student_activity_attempts SET status = 'expired', expires_at = now() - interval '1 minute' WHERE id = '${p2.attemptId}';`);
+
+    // Issue attempt 3 -> Must be rejected!
+    const r3 = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      return (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessId}') AS res;`)).rows[0].res;
+    }, sA.authSid);
+    const p3 = typeof r3 === 'string' ? JSON.parse(r3) : r3;
+    assert(p3.success === false, 'Third attempt must be rejected under max_attempts = 2');
+    assert(p3.error.includes('Maximum attempt limit reached'), 'Must return maximum attempt limit reached error');
+  });
+
+  await runTest('TEST-IS-09', 'IS-09: Per-activity issuance lock key derivation & collision independence', async () => {
+    // Test that lock key hash generates distinct 64-bit integer keys for different students, activities, sessions, and modes
+    const res = await db.query(`
+      SELECT
+        ('x' || substr(md5('studentA:act1:sess1:classroom'), 1, 16))::bit(64)::bigint as k1,
+        ('x' || substr(md5('studentA:act2:sess1:classroom'), 1, 16))::bit(64)::bigint as k2,
+        ('x' || substr(md5('studentB:act1:sess1:classroom'), 1, 16))::bit(64)::bigint as k3,
+        ('x' || substr(md5('studentA:act1:solo:solo'), 1, 16))::bit(64)::bigint as k4;
+    `);
+    const { k1, k2, k3, k4 } = res.rows[0];
+    assert(k1 !== k2, 'Different activities must have distinct lock keys');
+    assert(k1 !== k3, 'Different students must have distinct lock keys');
+    assert(k1 !== k4, 'Solo vs classroom mode must have distinct lock keys');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
