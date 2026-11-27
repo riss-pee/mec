@@ -2,9 +2,18 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Phase 1.1 Critical Security & Access Control Verification', () => {
   test.beforeEach(async ({ page }) => {
-    // Clear all client storage before each test
-    await page.goto('/');
-    await page.evaluate(() => localStorage.clear());
+    // Seed essential storage consent before any navigation so the fixed bottom
+    // CookieConsentBanner never mounts over mobile buttons on subsequent hash routes.
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('__e2e_storage_cleared')) {
+        localStorage.clear();
+        sessionStorage.setItem('__e2e_storage_cleared', '1');
+      }
+      localStorage.setItem(
+        'zirna_storage_consent_v1',
+        JSON.stringify({ essential: true, functional: true, analytics: false, hasConsented: true, timestamp: Date.now() })
+      );
+    });
   });
 
   test('SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected', async ({ page }) => {

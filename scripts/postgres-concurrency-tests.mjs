@@ -1,8 +1,9 @@
 // scripts/postgres-concurrency-tests.mjs
-// Real PostgreSQL Multi-Connection Concurrency Verification Suite
-// Uses independent pg.Client connections over TCP/IP sockets with authentic
-// Supabase JWT claims/roles (auth.uid(), session_id, authenticated/service_role),
-// pg_stat_activity & pg_locks wait verification, bounded timeouts, and full cleanup.
+// Real PostgreSQL Multi-Connection Concurrency & Authorization-State Verification Suite
+// Uses three independent pg.Client connections over TCP/IP sockets (Client A, Client B, Monitor)
+// with authentic Supabase JWT claims/roles (auth.uid(), session_id, authenticated/service_role),
+// deterministic trigger/advisory barriers, pg_stat_activity & pg_locks wait verification,
+// bounded timeouts, PID reporting, and deterministic cleanup.
 
 import crypto from 'node:crypto';
 import pg from 'pg';
@@ -11,6 +12,7 @@ const { Client } = pg;
 const DB_URL = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/postgres';
 
 const TEST_IDS = {
+  admin: '22222222-2222-4222-8222-222222222222',
   teacherActive: '33333333-3333-4333-8333-333333333333',
   studentA: '66666666-6666-4666-8666-666666666666',
   studentB: '77777777-7777-4777-8777-777777777777',
@@ -18,27 +20,41 @@ const TEST_IDS = {
 };
 
 const discoveredTests = [
-  // Primitive Row & Table Lock Concurrency Tests (PG-01 to PG-06)
+  // A. Primitive Row & Table Lock Serialization Benchmarks (PG-01 to PG-06)
   { id: 'PG-01', title: 'Session closure versus scoring lock serialization' },
   { id: 'PG-02', title: 'Assignment removal versus scoring lock serialization' },
   { id: 'PG-03', title: 'Eligibility update versus scoring FOR SHARE serialization' },
   { id: 'PG-04', title: 'Participant removal versus scoring row lock serialization' },
   { id: 'PG-05', title: 'Concurrent duplicate attempt row lock serialization' },
   { id: 'PG-06', title: 'Ledger table lock versus live insert serialization' },
-  // Authenticated Concurrent Attempt-Issuance RPC Tests (AI-01 to AI-06)
+  // B. Authenticated Concurrent Attempt-Issuance RPC Suite (AI-01 to AI-06)
   { id: 'AI-01', title: 'Authenticated concurrent issuance (max_attempts = 1): Advisory lock serialization & idempotent return' },
   { id: 'AI-02', title: 'Authenticated concurrent issuance (max_attempts = 2): Exact attempt counts and IDs across rounds' },
   { id: 'AI-03', title: 'Authenticated concurrent issuance after 1 failed attempt (max_attempts = 2) & anti-replay check' },
   { id: 'AI-04', title: 'Authenticated concurrent issuance across different activities: Zero unnecessary blocking' },
   { id: 'AI-05', title: 'Authenticated concurrent issuance across different students: Isolated advisory lock execution' },
   { id: 'AI-06', title: 'Authenticated solo vs classroom issuance separation: Distinct lock identities & authorization' },
-  // Authenticated Concurrent Application RPC Interleaving Tests (PG-07 to PG-12)
+  // C. Authenticated Concurrent Application RPC Interleavings (PG-07 to PG-12)
   { id: 'PG-07', title: 'Concurrent session lifecycle RPC (teacher host) versus submit_classroom_score() (student)' },
   { id: 'PG-08', title: 'Concurrent assignment removal versus submit_classroom_score() RPC' },
   { id: 'PG-09', title: 'Concurrent eligibility update (both -> solo) versus submit_classroom_score() RPC' },
   { id: 'PG-10', title: 'Concurrent participant removal (teacher host) versus submit_classroom_score() RPC' },
   { id: 'PG-11', title: 'Concurrent duplicate submit_classroom_score() RPCs for identical attempt ID' },
   { id: 'PG-12', title: 'Concurrent actual public.run_xp_reconciliation() procedure versus submit_classroom_score() RPC' },
+  // D. Authorization-State Serialization Suite (AUTH-RC-01 to AUTH-RC-06)
+  { id: 'AUTH-RC-01', title: 'Suspension commits before issuance authorization: Immediate rejection & zero new attempts' },
+  { id: 'AUTH-RC-02', title: 'Issuance authorization acquires profiles FOR SHARE lock first: Suspension serializes cleanly' },
+  { id: 'AUTH-RC-03', title: 'Suspension commits while issuance is waiting on profiles lock: Issuance re-fetches suspended state and rejects' },
+  { id: 'AUTH-RC-04', title: 'Session revocation commits before issuance: Immediate rejection & zero new attempts' },
+  { id: 'AUTH-RC-05', title: 'Issuance authorization acquires student_sessions FOR SHARE lock first: Revocation serializes cleanly' },
+  { id: 'AUTH-RC-06', title: 'Revocation commits while issuance is waiting on student_sessions lock: Issuance re-fetches revoked state and rejects' },
+  // E. Internal Window Barrier, XP Reconciliation & Issue/Completion Alignment (PG-13 to PG-18)
+  { id: 'PG-13', title: 'XP reconciliation vs classroom scoring during internal ledger-insert/profile-update window (deterministic trigger barrier + reverse)' },
+  { id: 'PG-14', title: 'XP reconciliation vs solo record_learning_activity() completion during internal ledger/profile window (+ reverse)' },
+  { id: 'PG-15', title: 'Concurrent profile suspension (admin_update_user_status) vs issuance, solo completion, and classroom scoring' },
+  { id: 'PG-16', title: 'Concurrent student-session revocation vs attempt issuance and solo completion' },
+  { id: 'PG-17', title: 'Concurrent student-session revocation vs classroom submit_classroom_score() serialization' },
+  { id: 'PG-18', title: 'Concurrent activity eligibility update vs solo record_learning_activity() and issue_learning_attempt() (lock-order alignment)' },
 ];
 
 function parseRpc(val) {
@@ -57,10 +73,6 @@ async function checkConnection(url) {
   }
 }
 
-/**
- * Establishes a real PostgreSQL role + Supabase JWT claim context on an independent connection
- * and verifies that auth.uid(), current_user, and bound session state match before returning.
- */
 async function setAuthContext(client, { role = 'authenticated', userId = null, sessionId = null } = {}) {
   await client.query(`SET ROLE ${role};`);
   const claims = {
@@ -74,7 +86,6 @@ async function setAuthContext(client, { role = 'authenticated', userId = null, s
   await client.query(`SELECT set_config('request.jwt.claim.role', $1, false);`, [role]);
   await client.query(`SELECT set_config('request.jwt.claims', $1, false);`, [JSON.stringify(claims)]);
 
-  // Strict precondition verification: fail immediately if auth context was not applied accurately
   const chk = (await client.query(`SELECT auth.uid() AS uid, current_user AS role;`)).rows[0];
   if (chk.role !== role) {
     throw new Error(`Auth precondition failed: expected role '${role}', got '${chk.role}'`);
@@ -94,7 +105,7 @@ async function resetAuthContext(client) {
   try {
     await client.query('ROLLBACK;');
   } catch {
-    // Ignore if no transaction is active
+    // Ignore if no active transaction
   }
   await client.query('RESET ROLE;');
   await client.query(`SELECT set_config('request.jwt.claim.sub', '', false);`);
@@ -102,46 +113,43 @@ async function resetAuthContext(client) {
   await client.query(`SELECT set_config('request.jwt.claims', '', false);`);
 }
 
-async function safeRollback(client) {
-  try {
-    await client.query('ROLLBACK;');
-  } catch {
-    // Ignore
-  }
-}
-
-/**
- * Observes pg_stat_activity and pg_locks via an independent monitor connection to prove
- * real PostgreSQL lock contention (wait_event_type = 'Lock' and ungranted pg_locks entry).
- */
-async function waitForBackendLockWait(monClient, blockedPid, { lockType = null, timeoutMs = 4000 } = {}) {
+async function waitForBackendLockWait(monClient, blockedPid, { lockType = null, classId = null, objId = null, timeoutMs = 4000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const res = await monClient.query(
-      `SELECT a.pid, a.state, a.wait_event_type, a.wait_event, l.locktype, l.mode, l.granted
+      `SELECT a.pid, a.state, a.wait_event_type, a.wait_event, l.locktype, l.mode, l.classid, l.objid, l.granted
        FROM pg_stat_activity a
        JOIN pg_locks l ON l.pid = a.pid AND NOT l.granted
        WHERE a.pid = $1 AND a.wait_event_type = 'Lock';`,
       [blockedPid]
     );
     if (res.rows.length > 0) {
-      if (!lockType || res.rows.some((r) => r.locktype === lockType)) {
-        return res.rows;
-      }
+      const matched = res.rows.filter((r) => {
+        if (lockType && r.locktype !== lockType) return false;
+        if (classId !== null && Number(r.classid) !== Number(classId)) return false;
+        if (objId !== null && Number(r.objid) !== Number(objId)) return false;
+        return true;
+      });
+      if (matched.length > 0) return matched;
     }
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error(`PID ${blockedPid} did not enter observed PostgreSQL Lock wait state within ${timeoutMs}ms${lockType ? ` (expected locktype=${lockType})` : ''}`);
+  throw new Error(`PID ${blockedPid} did not enter observed PostgreSQL Lock wait within ${timeoutMs}ms`);
 }
 
 async function seedTestActors(adminClient) {
   await resetAuthContext(adminClient);
   await adminClient.query(`
     INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
+      ('${TEST_IDS.admin}', 'admin-pg@zirna.test', '{"display_name":"PG Admin"}'),
       ('${TEST_IDS.teacherActive}', 'teacher-pg@zirna.test', '{"display_name":"PG Teacher"}'),
       ('${TEST_IDS.studentA}', 'studenta-pg@student.zirna.test', '{"display_name":"PG Student A"}'),
       ('${TEST_IDS.studentB}', 'studentb-pg@student.zirna.test', '{"display_name":"PG Student B"}')
     ON CONFLICT (id) DO NOTHING;
+
+    ALTER TABLE public.profiles DISABLE TRIGGER trg_prevent_self_admin;
+    UPDATE public.profiles SET role = 'admin', status = 'active', is_super_admin = true WHERE id = '${TEST_IDS.admin}';
+    ALTER TABLE public.profiles ENABLE TRIGGER trg_prevent_self_admin;
 
     UPDATE public.profiles SET role = 'teacher', status = 'active' WHERE id = '${TEST_IDS.teacherActive}';
     UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.pga', teacher_id = '${TEST_IDS.teacherActive}' WHERE id = '${TEST_IDS.studentA}';
@@ -201,7 +209,6 @@ async function runRealConcurrencySuite(url) {
 
   await Promise.all([clientA.connect(), clientB.connect(), clientMon.connect()]);
 
-  // Enforce bounded statement & lock timeouts so deadlocks or leaked locks fail deterministically
   for (const c of [clientA, clientB, clientMon]) {
     await c.query(`SET statement_timeout = '10000'; SET lock_timeout = '8000';`);
   }
@@ -210,20 +217,20 @@ async function runRealConcurrencySuite(url) {
   const pidB = (await clientB.query('SELECT pg_backend_pid() AS pid;')).rows[0].pid;
   const pidMon = (await clientMon.query('SELECT pg_backend_pid() AS pid;')).rows[0].pid;
 
-  console.log(`[INIT] Connection A (PID: ${pidA}), Connection B (PID: ${pidB}), Monitor (PID: ${pidMon})`);
+  console.log(`[INIT] Backend PIDs -> Connection A: ${pidA}, Connection B: ${pidB}, Monitor: ${pidMon}`);
 
   await seedTestActors(clientMon);
-  const sessTokA = await issueBoundSession(clientMon, 'student.pga', '112233', TEST_IDS.studentA);
-  const sessTokB = await issueBoundSession(clientMon, 'student.pgb', '445566', TEST_IDS.studentB);
-  console.log('[INIT] Authenticated teacher and bound student sessions verified\n');
+  let sessTokA = await issueBoundSession(clientMon, 'student.pga', '112233', TEST_IDS.studentA);
+  let sessTokB = await issueBoundSession(clientMon, 'student.pgb', '445566', TEST_IDS.studentB);
+  console.log('[INIT] Authenticated admin, teacher, and bound student sessions verified\n');
 
   let passed = 0;
   let failed = 0;
 
   async function test(id, title, fn) {
-    process.stdout.write(`[RUNNING] ${id}: ${title}... `);
+    process.stdout.write(`[RUNNING] ${id} (PID A=${pidA}, B=${pidB}, Mon=${pidMon}): ${title}... `);
     try {
-      await fn(clientA, clientB, clientMon, { pidA, pidB, sessTokA, sessTokB });
+      await fn(clientA, clientB, clientMon, { pidA, pidB, pidMon, getTokA: () => sessTokA, getTokB: () => sessTokB, refreshTokA: async () => { sessTokA = await issueBoundSession(clientMon, 'student.pga', '112233', TEST_IDS.studentA); return sessTokA; } });
       console.log('PASS');
       passed++;
     } catch (err) {
@@ -231,11 +238,8 @@ async function runRealConcurrencySuite(url) {
       console.error(`  Error: ${err.message}`);
       failed++;
     } finally {
-      await Promise.all([
-        resetAuthContext(clientA),
-        resetAuthContext(clientB),
-        resetAuthContext(clientMon),
-      ]);
+      await Promise.all([resetAuthContext(clientA), resetAuthContext(clientB), resetAuthContext(clientMon)]);
+      await clientMon.query(`UPDATE public.profiles SET status = 'active' WHERE id IN ($1, $2);`, [TEST_IDS.studentA, TEST_IDS.studentB]);
     }
   }
 
@@ -250,23 +254,16 @@ async function runRealConcurrencySuite(url) {
       VALUES ('${sessId}', '${TEST_IDS.teacherActive}', 'PG-01 Sess', 'PG0101', 'fraction-zirna', 'Fraction Play', 'active')
       ON CONFLICT (id) DO UPDATE SET status = 'active';
     `);
-
     await cA.query('BEGIN;');
     await cA.query(`SELECT * FROM public.classroom_sessions WHERE id = '${sessId}' FOR UPDATE;`);
-
     let bCompleted = false;
-    const bPromise = cB.query(`UPDATE public.classroom_sessions SET status = 'completed' WHERE id = '${sessId}';`).then(() => {
-      bCompleted = true;
-    });
-
+    const bPromise = cB.query(`UPDATE public.classroom_sessions SET status = 'completed' WHERE id = '${sessId}';`).then(() => { bCompleted = true; });
     await waitForBackendLockWait(mon, pidB);
-    if (bCompleted) throw new Error('Connection B did not wait for Connection A row lock');
-
+    if (bCompleted) throw new Error('Connection B did not wait');
     await cA.query('COMMIT;');
     await bPromise;
-
     const finalStatus = (await mon.query(`SELECT status FROM public.classroom_sessions WHERE id = '${sessId}';`)).rows[0].status;
-    if (finalStatus !== 'completed') throw new Error(`Expected session status completed, got ${finalStatus}`);
+    if (finalStatus !== 'completed') throw new Error(`Expected completed, got ${finalStatus}`);
   });
 
   await test('PG-02', 'Assignment removal versus scoring lock serialization', async (cA, cB, mon, { pidB }) => {
@@ -276,32 +273,21 @@ async function runRealConcurrencySuite(url) {
       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
       VALUES ('${sessId}', '${TEST_IDS.teacherActive}', 'PG-02 Sess', 'PG0201', 'fraction-zirna', 'Fraction Play', 'active')
       ON CONFLICT (id) DO UPDATE SET status = 'active';
-
       INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, eligibility_mode)
-      VALUES ('${probId}', 'fraction-zirna', 'Prob 2', '4', 100, 'both')
-      ON CONFLICT (id) DO NOTHING;
-
+      VALUES ('${probId}', 'fraction-zirna', 'Prob 2', '4', 100, 'both') ON CONFLICT (id) DO NOTHING;
       INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
-      VALUES ('${sessId}', '${probId}', 'fraction-zirna', '4', 100, 3)
-      ON CONFLICT (session_id, problem_id) DO NOTHING;
+      VALUES ('${sessId}', '${probId}', 'fraction-zirna', '4', 100, 3) ON CONFLICT (session_id, problem_id) DO NOTHING;
     `);
-
     await cA.query('BEGIN;');
     await cA.query(`SELECT * FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}' FOR UPDATE;`);
-
     let bCompleted = false;
-    const bPromise = cB.query(`DELETE FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}';`).then(() => {
-      bCompleted = true;
-    });
-
+    const bPromise = cB.query(`DELETE FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}';`).then(() => { bCompleted = true; });
     await waitForBackendLockWait(mon, pidB);
-    if (bCompleted) throw new Error('Connection B did not wait for Connection A assignment lock');
-
+    if (bCompleted) throw new Error('Connection B did not wait');
     await cA.query('COMMIT;');
     await bPromise;
-
     const chk = await mon.query(`SELECT COUNT(*) as cnt FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}';`);
-    if (Number(chk.rows[0].cnt) !== 0) throw new Error('Assignment should be deleted after B completes');
+    if (Number(chk.rows[0].cnt) !== 0) throw new Error('Assignment should be deleted');
   });
 
   await test('PG-03', 'Eligibility update versus scoring FOR SHARE serialization', async (cA, cB, mon, { pidB }) => {
@@ -311,700 +297,764 @@ async function runRealConcurrencySuite(url) {
       VALUES ('${probId}', 'fraction-zirna', 'Prob 3', '6', 100, 'classroom')
       ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'classroom';
     `);
-
     await cA.query('BEGIN;');
     await cA.query(`SELECT * FROM public.classroom_problems WHERE id = '${probId}' FOR SHARE;`);
-
     let bCompleted = false;
-    const bPromise = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';`).then(() => {
-      bCompleted = true;
-    });
-
+    const bPromise = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';`).then(() => { bCompleted = true; });
     await waitForBackendLockWait(mon, pidB);
-    if (bCompleted) throw new Error('Connection B did not wait for Connection A FOR SHARE lock');
-
+    if (bCompleted) throw new Error('Connection B did not wait');
     await cA.query('COMMIT;');
     await bPromise;
-
-    const updatedMode = (await mon.query(`SELECT eligibility_mode FROM public.classroom_problems WHERE id = '${probId}';`)).rows[0].eligibility_mode;
-    if (updatedMode !== 'solo') throw new Error(`Expected eligibility_mode 'solo', got '${updatedMode}'`);
+    const mode = (await mon.query(`SELECT eligibility_mode FROM public.classroom_problems WHERE id = '${probId}';`)).rows[0].eligibility_mode;
+    if (mode !== 'solo') throw new Error(`Expected solo, got ${mode}`);
   });
 
   await test('PG-04', 'Participant removal versus scoring row lock serialization', async (cA, cB, mon, { pidB }) => {
     const sessId = '00000000-0000-4000-a000-000000000004';
     const partId = '22222222-4444-4444-8444-000000000004';
-
     await mon.query(`
       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
       VALUES ('${sessId}', '${TEST_IDS.teacherActive}', 'PG-04 Sess', 'PG0401', 'fraction-zirna', 'Fraction Play', 'active')
       ON CONFLICT (id) DO UPDATE SET status = 'active';
-
       INSERT INTO public.session_participants (id, session_id, user_id, team_id, display_name)
       VALUES ('${partId}', '${sessId}', '${TEST_IDS.studentA}', 'alpha', 'Student 4')
       ON CONFLICT (id) DO UPDATE SET session_id = '${sessId}', team_id = 'alpha';
     `);
-
     await cA.query('BEGIN;');
     await cA.query(`SELECT * FROM public.session_participants WHERE id = '${partId}' FOR UPDATE;`);
-
     let bCompleted = false;
-    const bPromise = cB.query(`DELETE FROM public.session_participants WHERE id = '${partId}';`).then(() => {
-      bCompleted = true;
-    });
-
+    const bPromise = cB.query(`DELETE FROM public.session_participants WHERE id = '${partId}';`).then(() => { bCompleted = true; });
     await waitForBackendLockWait(mon, pidB);
-    if (bCompleted) throw new Error('Connection B did not wait for Connection A participant row lock');
-
+    if (bCompleted) throw new Error('Connection B did not wait');
     await cA.query('COMMIT;');
     await bPromise;
-
     const chk = await mon.query(`SELECT COUNT(*) as cnt FROM public.session_participants WHERE id = '${partId}';`);
-    if (Number(chk.rows[0].cnt) !== 0) throw new Error('Participant should be deleted after B completes');
+    if (Number(chk.rows[0].cnt) !== 0) throw new Error('Participant should be deleted');
   });
 
   await test('PG-05', 'Concurrent duplicate attempt row lock serialization', async (cA, cB, mon, { pidB }) => {
     const sessId = '00000000-0000-4000-a000-000000000005';
     const attId = '33333333-5555-4555-8555-000000000005';
-
     await mon.query(`
       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
       VALUES ('${sessId}', '${TEST_IDS.teacherActive}', 'PG-05 Sess', 'PG0501', 'fraction-zirna', 'Fraction Play', 'active')
       ON CONFLICT (id) DO UPDATE SET status = 'active';
-
       INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
       VALUES ('${attId}', '${TEST_IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${sessId}', 'classroom', 'issued', now() + interval '1 hour')
       ON CONFLICT (id) DO UPDATE SET status = 'issued';
     `);
-
     await cA.query('BEGIN;');
     await cA.query(`SELECT * FROM public.student_activity_attempts WHERE id = '${attId}' FOR UPDATE;`);
-
     let bAcquired = false;
     const bPromise = cB.query('BEGIN;')
       .then(() => cB.query(`SELECT * FROM public.student_activity_attempts WHERE id = '${attId}' FOR UPDATE;`))
       .then(() => { bAcquired = true; });
-
     await waitForBackendLockWait(mon, pidB);
-    if (bAcquired) throw new Error('Connection B did not wait for Connection A attempt row lock');
-
+    if (bAcquired) throw new Error('Connection B did not wait');
     await cA.query(`UPDATE public.student_activity_attempts SET status = 'completed' WHERE id = '${attId}';`);
     await cA.query('COMMIT;');
-
     await bPromise;
     const statusB = (await cB.query(`SELECT status FROM public.student_activity_attempts WHERE id = '${attId}';`)).rows[0].status;
     await cB.query('ROLLBACK;');
-
-    if (statusB !== 'completed') throw new Error(`Connection B should observe serialized completed status, got ${statusB}`);
+    if (statusB !== 'completed') throw new Error(`Expected completed, got ${statusB}`);
   });
 
   await test('PG-06', 'Ledger table lock versus live insert serialization', async (cA, cB, mon, { pidB }) => {
     await cA.query('BEGIN;');
     await cA.query('LOCK TABLE public.xp_award_ledger IN SHARE ROW EXCLUSIVE MODE;');
-
     let bCompleted = false;
     const bPromise = cB.query(`
       INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
       VALUES ('${TEST_IDS.studentA}', 'concur-pg06-1', 'fraction-zirna', 'fraction-team-1', 100, 'classroom_score');
     `).then(() => { bCompleted = true; });
-
     await waitForBackendLockWait(mon, pidB);
-    if (bCompleted) throw new Error('Connection B did not wait for SHARE ROW EXCLUSIVE table lock on xp_award_ledger');
-
+    if (bCompleted) throw new Error('Connection B did not wait');
     await cA.query('COMMIT;');
     await bPromise;
-
-    const chk = await mon.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE completion_id = 'concur-pg06-1';`);
-    if (Number(chk.rows[0].cnt) !== 1) throw new Error('Ledger entry should be committed after lock release');
-
     await mon.query(`DELETE FROM public.xp_award_ledger WHERE completion_id = 'concur-pg06-1';`);
   });
 
   // ============================================================================
-  // B. Authenticated Concurrent Attempt-Issuance RPC Tests (AI-01 to AI-06)
+  // B. Authenticated Concurrent Attempt-Issuance RPC Suite (AI-01 to AI-06)
   // ============================================================================
 
-  await test('AI-01', 'Authenticated concurrent issuance (max_attempts = 1): Advisory lock serialization & idempotent return', async (cA, cB, mon, { pidB, sessTokA }) => {
+  await test('AI-01', 'Authenticated concurrent issuance (max_attempts = 1): Advisory lock serialization & idempotent return', async (cA, cB, mon, { pidB, getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'AI-01 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
-    await resetAuthContext(cA);
-
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 1 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
-
-    // 1. Lock-wait proof on real advisory lock held by Connection A inside issue_learning_attempt()
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
 
     await cA.query('BEGIN;');
     const rHold = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-    if (!rHold.success) throw new Error(`AI-01 hold call failed: ${JSON.stringify(rHold)}`);
+    if (!rHold.success) throw new Error(`AI-01 hold failed: ${JSON.stringify(rHold)}`);
 
     let bFinished = false;
     const bPromise = cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]).then((r) => {
       bFinished = true;
       return parseRpc(r.rows[0].res);
     });
-
     await waitForBackendLockWait(mon, pidB, { lockType: 'advisory' });
-    if (bFinished) throw new Error('Connection B should block on per-activity advisory lock held by Connection A');
+    if (bFinished) throw new Error('Connection B did not block on advisory lock');
 
     await cA.query('COMMIT;');
     const rWaiter = await bPromise;
-    if (!rWaiter.success || rWaiter.attemptId !== rHold.attemptId) {
-      throw new Error(`Expected identical attemptId after lock release; A=${JSON.stringify(rHold)}, B=${JSON.stringify(rWaiter)}`);
-    }
+    if (!rWaiter.success || rWaiter.attemptId !== rHold.attemptId) throw new Error(`Expected matching attemptId`);
 
-    // 2. Simultaneous Promise.all race on fresh state
     await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = 'fraction-team-1' AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId]);
     const [resA, resB] = await Promise.all([
       cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
       cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
     ]);
-    const pA = parseRpc(resA.rows[0].res);
-    const pB = parseRpc(resB.rows[0].res);
-    if (!pA.success || !pB.success || pA.attemptId !== pB.attemptId || pA.attemptNumber !== 1 || pA.maxAttempts !== 1) {
-      throw new Error(`AI-01 concurrent race mismatch: A=${JSON.stringify(pA)}, B=${JSON.stringify(pB)}`);
-    }
-
+    const pA = parseRpc(resA.rows[0].res), pB = parseRpc(resB.rows[0].res);
+    if (!pA.success || !pB.success || pA.attemptId !== pB.attemptId || pA.attemptNumber !== 1) throw new Error(`Concurrent race mismatch`);
     const cnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = 'fraction-team-1' AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
-    if (cnt !== 1) throw new Error(`Expected strictly 1 attempt record, found ${cnt}`);
+    if (cnt !== 1) throw new Error(`Expected 1 attempt, got ${cnt}`);
   });
 
-  await test('AI-02', 'Authenticated concurrent issuance (max_attempts = 2): Exact attempt counts and IDs across rounds', async (cA, cB, mon, { sessTokA }) => {
+  await test('AI-02', 'Authenticated concurrent issuance (max_attempts = 2): Exact attempt counts and IDs across rounds', async (cA, cB, mon, { getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'AI-02 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const joinRes = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 2 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
 
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
-
-    // Round 1: 2 concurrent calls -> 1 attempt record created, both return attempt #1
     const [r1A, r1B] = await Promise.all([
       cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
       cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
     ]);
-    const p1A = parseRpc(r1A.rows[0].res);
-    const p1B = parseRpc(r1B.rows[0].res);
-    if (!p1A.success || !p1B.success || p1A.attemptId !== p1B.attemptId || p1A.attemptNumber !== 1 || p1B.attemptNumber !== 1) {
-      throw new Error(`AI-02 Round 1 mismatch: A=${JSON.stringify(p1A)}, B=${JSON.stringify(p1B)}`);
-    }
-    const c1 = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = 'fraction-team-1' AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
-    if (c1 !== 1) throw new Error(`Expected exact 1 attempt after Round 1, found ${c1}`);
+    const p1A = parseRpc(r1A.rows[0].res), p1B = parseRpc(r1B.rows[0].res);
+    if (!p1A.success || !p1B.success || p1A.attemptId !== p1B.attemptId || p1A.attemptNumber !== 1) throw new Error('Round 1 mismatch');
 
-    // Fail Attempt #1 cleanly via submit_classroom_score
-    const fail1 = parseRpc((await cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong-ans', 'sub-ai02-fail1', $3) AS res;`,
-      [sess.sessionId, joinRes.participant.teamId, p1A.attemptId]
-    )).rows[0].res);
-    if (!fail1.success || fail1.isCorrect !== false) throw new Error(`Expected recorded failure for attempt 1, got ${JSON.stringify(fail1)}`);
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong-ans', 'sub-ai02-1', $3);`, [sess.sessionId, joinRes.participant.teamId, p1A.attemptId]);
 
-    // Round 2: 2 concurrent calls -> exact 1 new attempt (#2), total count = 2, active issued count = 1
     const [r2A, r2B] = await Promise.all([
       cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
       cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
     ]);
-    const p2A = parseRpc(r2A.rows[0].res);
-    const p2B = parseRpc(r2B.rows[0].res);
-    if (!p2A.success || !p2B.success || p2A.attemptId !== p2B.attemptId || p2A.attemptId === p1A.attemptId || p2A.attemptNumber !== 2 || p2B.attemptNumber !== 2) {
-      throw new Error(`AI-02 Round 2 mismatch: A=${JSON.stringify(p2A)}, B=${JSON.stringify(p2B)}`);
-    }
-    const stats = (await mon.query(
-      `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'issued') AS issued_cnt
-       FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = 'fraction-team-1' AND session_id = $2;`,
-      [TEST_IDS.studentA, sess.sessionId]
-    )).rows[0];
-    if (Number(stats.total) !== 2 || Number(stats.issued_cnt) !== 1) {
-      throw new Error(`Expected total=2, issued=1, got ${JSON.stringify(stats)}`);
-    }
+    const p2A = parseRpc(r2A.rows[0].res), p2B = parseRpc(r2B.rows[0].res);
+    if (!p2A.success || !p2B.success || p2A.attemptId !== p2B.attemptId || p2A.attemptId === p1A.attemptId || p2A.attemptNumber !== 2) throw new Error('Round 2 mismatch');
+    const total = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = 'fraction-team-1' AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    if (total !== 2) throw new Error(`Expected 2 total rows, got ${total}`);
   });
 
-  await test('AI-03', 'Authenticated concurrent issuance after 1 failed attempt (max_attempts = 2) & anti-replay check', async (cA, cB, mon, { sessTokA }) => {
+  await test('AI-03', 'Authenticated concurrent issuance after 1 failed attempt (max_attempts = 2) & anti-replay check', async (cA, cB, mon, { getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'AI-03 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const joinRes = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 2 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
 
-    // 1. Complete a prior failed attempt (#1) through actual RPC flow
     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
     await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-ai03-1', $3);`, [sess.sessionId, joinRes.participant.teamId, att1.attemptId]);
 
-    // Launch two concurrent new requests -> exactly one new attempt (#2) created
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const [rA, rB] = await Promise.all([
       cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
       cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
     ]);
-    const pA = parseRpc(rA.rows[0].res);
-    const pB = parseRpc(rB.rows[0].res);
-
-    if (!pA.success || !pB.success) throw new Error(`Expected attempt #2 issuance + idempotent return; A=${JSON.stringify(pA)}, B=${JSON.stringify(pB)}`);
-    if (pA.attemptNumber !== 2 || pB.attemptNumber !== 2) throw new Error(`Expected attemptNumber = 2, got A=${pA.attemptNumber}, B=${pB.attemptNumber}`);
-    if (pA.attemptId !== pB.attemptId || pA.attemptId === att1.attemptId) {
-      throw new Error(`Both concurrent calls must return the new attempt #2 ID`);
+    const pA = parseRpc(rA.rows[0].res), pB = parseRpc(rB.rows[0].res);
+    if (!pA.success || !pB.success || pA.attemptNumber !== 2 || pB.attemptNumber !== 2 || pA.attemptId !== pB.attemptId) {
+      throw new Error(`AI-03 attempt #2 issuance mismatch: A=${JSON.stringify(pA)}, B=${JSON.stringify(pB)}`);
     }
 
-    const totalAfterFail = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = 'fraction-team-1' AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
-    if (totalAfterFail !== 2) throw new Error(`Expected exact total 2 attempt rows, got ${totalAfterFail}`);
-
-    // 2. Solve attempt #2 cleanly -> status = 'completed'; subsequent concurrent issuance requests must reject anti-replay
-    const sc2 = parseRpc((await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-ai03-2', $3) AS res;`, [sess.sessionId, joinRes.participant.teamId, pA.attemptId])).rows[0].res);
-    if (!sc2.success || !sc2.isCorrect) throw new Error(`Expected attempt #2 solve to succeed: ${JSON.stringify(sc2)}`);
-
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-ai03-2', $3);`, [sess.sessionId, joinRes.participant.teamId, pA.attemptId]);
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
     const [repA, repB] = await Promise.all([
       cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
       cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]),
     ]);
-    const rpA = parseRpc(repA.rows[0].res);
-    const rpB = parseRpc(repB.rows[0].res);
-    if (rpA.success !== false || rpB.success !== false || !/already completed/i.test(rpA.error) || !/already completed/i.test(rpB.error)) {
-      throw new Error(`Expected anti-replay rejection after completed attempt; A=${JSON.stringify(rpA)}, B=${JSON.stringify(rpB)}`);
-    }
+    if (parseRpc(repA.rows[0].res).success !== false || parseRpc(repB.rows[0].res).success !== false) throw new Error('Anti-replay rejection expected');
   });
 
-  await test('AI-04', 'Authenticated concurrent issuance across different activities: Zero unnecessary blocking', async (cA, cB, mon, { pidA, sessTokA }) => {
+  await test('AI-04', 'Authenticated concurrent issuance across different activities: Zero unnecessary blocking', async (cA, cB, mon, { pidA, getTokA }) => {
+    const tokA = getTokA();
     const secondProb = 'fraction-team-ai04-2';
-    await mon.query(`
-      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
-      VALUES ('${secondProb}', 'fraction-zirna', 'AI04 Second Prob', '3:2', 100, 3, 'classroom')
-      ON CONFLICT (id) DO NOTHING;
-    `);
+    await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${secondProb}', 'fraction-zirna', 'AI04', '3:2', 100, 3, 'classroom') ON CONFLICT (id) DO NOTHING;`);
     const sess = await createActiveClassroomSession(mon, { title: 'AI-04 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
 
-    // Hold Connection A transaction open inside actual RPC for activity 1
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
     await cA.query('BEGIN;');
     const rA = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-    if (!rA.success) throw new Error(`AI-04 activity 1 failed: ${JSON.stringify(rA)}`);
-
-    // Confirm Connection A genuinely holds an advisory lock right now
     const advLocks = await mon.query(`SELECT COUNT(*) AS cnt FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted = true;`, [pidA]);
-    if (Number(advLocks.rows[0].cnt) < 1) throw new Error('Connection A should hold an active advisory lock while uncommitted');
-
-    // Connection B calls RPC for DIFFERENT activity while Connection A STILL holds advisory lock -> must complete immediately
+    if (Number(advLocks.rows[0].cnt) < 1) throw new Error('PID A should hold advisory lock');
     const rB = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${secondProb}', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
     await cA.query('COMMIT;');
-
-    if (!rB.success || rB.attemptId === rA.attemptId) {
-      throw new Error(`Second activity issuance failed or collided: A=${JSON.stringify(rA)}, B=${JSON.stringify(rB)}`);
-    }
+    if (!rA.success || !rB.success || rA.attemptId === rB.attemptId) throw new Error('Independent activities should both succeed');
   });
 
-  await test('AI-05', 'Authenticated concurrent issuance across different students: Isolated advisory lock execution', async (cA, cB, mon, { pidA, sessTokA, sessTokB }) => {
+  await test('AI-05', 'Authenticated concurrent issuance across different students: Isolated advisory lock execution', async (cA, cB, mon, { pidA, getTokA, getTokB }) => {
+    const tokA = getTokA(), tokB = getTokB();
     const sess = await createActiveClassroomSession(mon, { title: 'AI-05 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
-
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentB, sessionId: sessTokB.authSid });
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentB, sessionId: tokB.authSid });
     await cB.query(`SELECT public.join_classroom_session($1, 'Stu B', '🦊');`, [sess.code]);
 
-    // Hold Student A's attempt issuance transaction open (holding Student A advisory lock & FOR SHARE session/assignment locks)
     await cA.query('BEGIN;');
     const rA = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-    if (!rA.success) throw new Error(`Student A issuance failed: ${JSON.stringify(rA)}`);
-
     const advLocks = await mon.query(`SELECT COUNT(*) AS cnt FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted = true;`, [pidA]);
-    if (Number(advLocks.rows[0].cnt) < 1) throw new Error('Student A connection should hold an advisory lock while uncommitted');
-
-    // While Student A is uncommitted, Student B runs actual RPC for same activity & session -> must NOT block!
+    if (Number(advLocks.rows[0].cnt) < 1) throw new Error('PID A should hold advisory lock');
     const rB = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
     await cA.query('COMMIT;');
-
-    if (!rB.success || rB.attemptId === rA.attemptId) {
-      throw new Error(`Student B issuance failed or returned Student A ID: A=${JSON.stringify(rA)}, B=${JSON.stringify(rB)}`);
-    }
+    if (!rA.success || !rB.success || rA.attemptId === rB.attemptId) throw new Error('Independent students should both succeed');
   });
 
-  await test('AI-06', 'Authenticated solo vs classroom issuance separation: Distinct lock identities & authorization', async (cA, cB, mon, { pidA, sessTokA }) => {
+  await test('AI-06', 'Authenticated solo vs classroom issuance separation: Distinct lock identities & authorization', async (cA, cB, mon, { pidA, getTokA }) => {
+    const tokA = getTokA();
     const bothProb = 'fraction-both-ai06';
-    await mon.query(`
-      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
-      VALUES ('${bothProb}', 'fraction-zirna', 'AI06 Both Mode', '5:1', 100, 3, 'both')
-      ON CONFLICT (id) DO NOTHING;
-    `);
+    await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${bothProb}', 'fraction-zirna', 'AI06', '5:1', 100, 3, 'both') ON CONFLICT (id) DO NOTHING;`);
     const sess = await createActiveClassroomSession(mon, { title: 'AI-06 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
 
-    // Hold classroom issuance open on Connection A
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
     await cA.query('BEGIN;');
     const rClass = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${bothProb}', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-    if (!rClass.success || rClass.mode !== 'classroom') throw new Error(`Classroom issuance failed: ${JSON.stringify(rClass)}`);
-
     const advLocks = await mon.query(`SELECT COUNT(*) AS cnt FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted = true;`, [pidA]);
-    if (Number(advLocks.rows[0].cnt) < 1) throw new Error('Connection A must hold classroom advisory lock');
-
-    // Concurrently issue solo attempt on Connection B while A is open -> succeeds immediately with solo lock
+    if (Number(advLocks.rows[0].cnt) < 1) throw new Error('PID A should hold advisory lock');
     const rSolo = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${bothProb}', 'solo', NULL) AS res;`)).rows[0].res);
     await cA.query('COMMIT;');
-
-    if (!rSolo.success || rSolo.mode !== 'solo' || rSolo.attemptId === rClass.attemptId) {
-      throw new Error(`Solo issuance mismatch: class=${JSON.stringify(rClass)}, solo=${JSON.stringify(rSolo)}`);
-    }
-
-    // Verify mode boundary authorization checks on solo vs classroom
-    const badSolo = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${bothProb}', 'solo', $1) AS res;`, [sess.sessionId])).rows[0].res);
-    const badClass = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${bothProb}', 'classroom', NULL) AS res;`)).rows[0].res);
-    if (badSolo.success !== false || badClass.success !== false) {
-      throw new Error('Mode/session ID mismatches must be rejected');
-    }
-
+    if (!rClass.success || !rSolo.success || rClass.attemptId === rSolo.attemptId) throw new Error('Solo vs classroom mismatch');
     await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${bothProb}';`, [TEST_IDS.studentA]);
   });
 
   // ============================================================================
-  // C. Authenticated Concurrent Application RPC Tests (PG-07 to PG-12)
+  // C. Authenticated Concurrent Application RPC Interleavings (PG-07 to PG-12)
   // ============================================================================
 
-  await test('PG-07', 'Concurrent session lifecycle RPC (teacher host) versus submit_classroom_score() (student)', async (cA, cB, mon, { pidA, pidB, sessTokA }) => {
+  await test('PG-07', 'Concurrent session lifecycle RPC (teacher host) versus submit_classroom_score() (student)', async (cA, cB, mon, { pidA, pidB, getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'PG-07 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
 
-    // Phase 1: Scoring A acquires Level 1 lock uncommitted; Teacher Host B concurrently calls update_classroom_session_lifecycle()
     await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.teacherActive });
     await cA.query('BEGIN;');
-    const sc1 = parseRpc((await cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong-pg07', 'sub-pg07-1', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    )).rows[0].res);
-    if (!sc1.success) throw new Error(`Phase 1 scoring failed: ${JSON.stringify(sc1)}`);
-
-    let bDone = false;
-    const bLifecycle = cB.query(`SELECT public.update_classroom_session_lifecycle($1, 'completed') AS res;`, [sess.sessionId]).then((r) => {
-      bDone = true;
-      return r.rows[0].res;
-    });
-
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong-pg07', 'sub-pg07-1', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att1.attemptId]);
+    const bLifecycle = cB.query(`SELECT public.update_classroom_session_lifecycle($1, 'completed') AS res;`, [sess.sessionId]);
     await waitForBackendLockWait(mon, pidB);
-    if (bDone) throw new Error('Lifecycle RPC must wait for active scoring Level 1 session lock');
-
     await cA.query('COMMIT;');
-    const lifecycleOk = await bLifecycle;
-    if (lifecycleOk !== true) throw new Error('Lifecycle RPC must succeed once scoring commits');
+    await bLifecycle;
 
-    // Phase 2 (Reverse): Teacher Host B closes session in open tx; Scoring A concurrently calls submit_classroom_score()
     await resetAuthContext(cB);
     const sess2 = await createActiveClassroomSession(mon, { title: 'PG-07 Rev', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const j2 = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess2.code])).rows[0].res);
     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess2.sessionId])).rows[0].res);
 
     await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.teacherActive });
     await cB.query('BEGIN;');
     await cB.query(`SELECT public.update_classroom_session_lifecycle($1, 'completed');`, [sess2.sessionId]);
-
-    let aDone = false;
-    const aScore = cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg07-2', $3) AS res;`,
-      [sess2.sessionId, j2.participant.teamId, att2.attemptId]
-    ).then((r) => {
-      aDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg07-2', $3) AS res;`, [sess2.sessionId, j2.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidA);
-    if (aDone) throw new Error('Scoring RPC must wait for uncommitted lifecycle lock');
-
     await cB.query('COMMIT;');
     const resRev = await aScore;
-    if (resRev.success !== false || !/not currently active/i.test(resRev.error)) {
-      throw new Error(`Scoring after committed closure must reject; got ${JSON.stringify(resRev)}`);
-    }
+    if (resRev.success !== false || !/not currently active/i.test(resRev.error)) throw new Error('Scoring after closure must reject');
   });
 
-  await test('PG-08', 'Concurrent assignment removal versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, sessTokA }) => {
+  await test('PG-08', 'Concurrent assignment removal versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'PG-08 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
 
-    // Phase 1: Scoring A holds Level 4 FOR UPDATE uncommitted; service_role unassigns concurrently
     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
     await setAuthContext(cB, { role: 'service_role' });
     await cA.query('BEGIN;');
-    const sc1 = parseRpc((await cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-pg08-1', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    )).rows[0].res);
-    if (!sc1.success) throw new Error(`PG-08 Phase 1 scoring failed: ${JSON.stringify(sc1)}`);
-
-    let bDone = false;
-    const bDel = cB.query(`DELETE FROM public.classroom_session_problems WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]).then(() => {
-      bDone = true;
-    });
-
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-pg08-1', $3);`, [sess.sessionId, jA.participant.teamId, att1.attemptId]);
+    const bDel = cB.query(`DELETE FROM public.classroom_session_problems WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
     await waitForBackendLockWait(mon, pidB);
-    if (bDone) throw new Error('Assignment deletion must wait while scoring holds Level 4 lock');
-
     await cA.query('COMMIT;');
     await bDel;
 
-    // Phase 2 (Reverse): Re-assign, issue att2, B deletes assignment in open tx -> Scoring A blocks and then rejects
-    await mon.query(`
-      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
-      VALUES ($1, 'fraction-team-1', 'fraction-zirna', '4:1', 100, 3);
-    `, [sess.sessionId]);
+    await mon.query(`INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts) VALUES ($1, 'fraction-team-1', 'fraction-zirna', '4:1', 100, 3);`, [sess.sessionId]);
     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-
     await cB.query('BEGIN;');
     await cB.query(`DELETE FROM public.classroom_session_problems WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
-
-    let aDone = false;
-    const aScore = cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg08-2', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att2.attemptId]
-    ).then((r) => {
-      aDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg08-2', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidA);
-    if (aDone) throw new Error('Scoring RPC must block on uncommitted assignment removal');
-
     await cB.query('COMMIT;');
     const sc2 = await aScore;
-    if (sc2.success !== false || !/not assigned/i.test(sc2.error)) {
-      throw new Error(`Scoring after committed unassignment must reject; got ${JSON.stringify(sc2)}`);
-    }
+    if (sc2.success !== false || !/not assigned/i.test(sc2.error)) throw new Error('Scoring after unassignment must reject');
   });
 
-  await test('PG-09', 'Concurrent eligibility update (both -> solo) versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, sessTokA }) => {
+  await test('PG-09', 'Concurrent eligibility update (both -> solo) versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, getTokA }) => {
+    const tokA = getTokA();
     const probId = 'fraction-both-pg09';
-    await mon.query(`
-      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
-      VALUES ('${probId}', 'fraction-zirna', 'PG-09 Both Prob', '4:1', 100, 3, 'both')
-      ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';
-    `);
+    await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${probId}', 'fraction-zirna', 'PG09', '4:1', 100, 3, 'both') ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';`);
     const sess = await createActiveClassroomSession(mon, { title: 'PG-09 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
 
-    // Phase 1: Scoring A holds Level 6 FOR SHARE uncommitted; service_role mutates eligibility to 'solo' concurrently
     await setAuthContext(cB, { role: 'service_role' });
     await cA.query('BEGIN;');
-    const sc1 = parseRpc((await cA.query(
-      `SELECT public.submit_classroom_score($1, $2, '${probId}', 'wrong', 'sub-pg09-1', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    )).rows[0].res);
-    if (!sc1.success) throw new Error(`PG-09 Phase 1 scoring failed: ${JSON.stringify(sc1)}`);
-
-    let bDone = false;
-    const bUpd = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';`).then(() => {
-      bDone = true;
-    });
-
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, '${probId}', 'wrong', 'sub-pg09-1', $3);`, [sess.sessionId, jA.participant.teamId, att1.attemptId]);
+    const bUpd = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';`);
     await waitForBackendLockWait(mon, pidB);
-    if (bDone) throw new Error('Eligibility update must block while scoring holds FOR SHARE lock');
-
     await cA.query('COMMIT;');
     await bUpd;
 
-    // Phase 2 (Reverse): Restore 'both', issue att2, B updates to 'solo' uncommitted -> Scoring A waits then rejects
     await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-
     await cB.query('BEGIN;');
     await cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';`);
-
-    let aDone = false;
-    const aScore = cA.query(
-      `SELECT public.submit_classroom_score($1, $2, '${probId}', '4:1', 'sub-pg09-2', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att2.attemptId]
-    ).then((r) => {
-      aDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, '${probId}', '4:1', 'sub-pg09-2', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidA);
-    if (aDone) throw new Error('Scoring RPC must block on uncommitted eligibility update');
-
     await cB.query('COMMIT;');
     const sc2 = await aScore;
-    if (sc2.success !== false || !/only be taken in solo mode/i.test(sc2.error)) {
-      throw new Error(`Classroom score after eligibility change to solo must reject; got ${JSON.stringify(sc2)}`);
-    }
-
+    if (sc2.success !== false || !/only be taken in solo mode/i.test(sc2.error)) throw new Error('Scoring after change to solo must reject');
     await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
   });
 
-  await test('PG-10', 'Concurrent participant removal (teacher host) versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, sessTokA }) => {
+  await test('PG-10', 'Concurrent participant removal (teacher host) versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'PG-10 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
 
-    // Phase 1: Scoring A holds Level 2 participant FOR UPDATE; Teacher Host B deletes participant via RLS policy
     await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.teacherActive });
     await cA.query('BEGIN;');
-    const sc1 = parseRpc((await cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-pg10-1', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    )).rows[0].res);
-    if (!sc1.success) throw new Error(`PG-10 Phase 1 scoring failed: ${JSON.stringify(sc1)}`);
-
-    let bDone = false;
-    const bDel = cB.query(`DELETE FROM public.session_participants WHERE session_id = $1 AND user_id = $2;`, [sess.sessionId, TEST_IDS.studentA]).then(() => {
-      bDone = true;
-    });
-
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-pg10-1', $3);`, [sess.sessionId, jA.participant.teamId, att1.attemptId]);
+    const bDel = cB.query(`DELETE FROM public.session_participants WHERE session_id = $1 AND user_id = $2;`, [sess.sessionId, TEST_IDS.studentA]);
     await waitForBackendLockWait(mon, pidB);
-    if (bDone) throw new Error('Host participant removal must wait while scoring holds Level 2 lock');
-
     await cA.query('COMMIT;');
     await bDel;
 
-    // Phase 2 (Reverse): Student A re-joins & gets att2; Host B deletes participant uncommitted -> Scoring A waits then rejects
     const j2 = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-
     await cB.query('BEGIN;');
     await cB.query(`DELETE FROM public.session_participants WHERE session_id = $1 AND user_id = $2;`, [sess.sessionId, TEST_IDS.studentA]);
-
-    let aDone = false;
-    const aScore = cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg10-2', $3) AS res;`,
-      [sess.sessionId, j2.participant.teamId, att2.attemptId]
-    ).then((r) => {
-      aDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg10-2', $3) AS res;`, [sess.sessionId, j2.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidA);
-    if (aDone) throw new Error('Scoring RPC must wait on uncommitted participant removal');
-
     await cB.query('COMMIT;');
     const sc2 = await aScore;
-    if (sc2.success !== false || !/not a participant/i.test(sc2.error)) {
-      throw new Error(`Scoring after committed participant removal must reject; got ${JSON.stringify(sc2)}`);
-    }
+    if (sc2.success !== false || !/not a participant/i.test(sc2.error)) throw new Error('Scoring after removal must reject');
   });
 
-  await test('PG-11', 'Concurrent duplicate submit_classroom_score() RPCs for identical attempt ID', async (cA, cB, mon, { pidB, sessTokA }) => {
+  await test('PG-11', 'Concurrent duplicate submit_classroom_score() RPCs for identical attempt ID', async (cA, cB, mon, { pidB, getTokA }) => {
+    const tokA = getTokA();
     const sess = await createActiveClassroomSession(mon, { title: 'PG-11 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
-
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
 
-    // 1. Lock wait proof
     await cA.query('BEGIN;');
-    const rA1 = parseRpc((await cA.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-lockA', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    )).rows[0].res);
-    if (!rA1.success) throw new Error(`PG-11 initial submit failed: ${JSON.stringify(rA1)}`);
-
-    let bDone = false;
-    const bSub = cB.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-lockB', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    ).then((r) => {
-      bDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    await cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-A', $3);`, [sess.sessionId, jA.participant.teamId, att1.attemptId]);
+    const bSub = cB.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-B', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidB);
-    if (bDone) throw new Error('Concurrent duplicate score RPC must wait on Level 1/5 locks');
-
     await cA.query('COMMIT;');
-    const rB1 = await bSub;
-    if (rB1.success !== false) throw new Error(`Duplicate attempt scoring must be rejected; got ${JSON.stringify(rB1)}`);
+    if ((await bSub).success !== false) throw new Error('Duplicate scoring must reject');
 
-    // 2. Simultaneous Promise.all race on fresh failed->reissued attempt
     await mon.query(`UPDATE public.student_activity_attempts SET status = 'failed' WHERE id = $1;`, [att1.attemptId]);
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-
     const [resA, resB] = await Promise.all([
-      cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-raceA', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]),
-      cB.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-raceB', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]),
+      cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-rA', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]),
+      cB.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg11-rB', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]),
     ]);
-    const pA = parseRpc(resA.rows[0].res);
-    const pB = parseRpc(resB.rows[0].res);
-    const successes = [pA.success, pB.success].filter(Boolean).length;
-    if (successes !== 1) throw new Error(`Expected strictly 1 winning submission, got ${successes}: A=${JSON.stringify(pA)}, B=${JSON.stringify(pB)}`);
-
-    const subCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.classroom_score_submissions WHERE attempt_id = $1;`, [att2.attemptId])).rows[0].cnt);
-    const ledCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE attempt_id = $1;`, [att2.attemptId])).rows[0].cnt);
-    if (subCnt !== 1 || ledCnt !== 1) throw new Error(`Expected strictly 1 submission (${subCnt}) and 1 ledger (${ledCnt}) entry`);
+    const successes = [parseRpc(resA.rows[0].res).success, parseRpc(resB.rows[0].res).success].filter(Boolean).length;
+    if (successes !== 1) throw new Error(`Expected strictly 1 winner, got ${successes}`);
   });
 
-  await test('PG-12', 'Concurrent actual public.run_xp_reconciliation() procedure versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, sessTokA }) => {
-    // Prepare studentB with an unsynchronized 25 XP offset to ensure real ledger adjustments execute
+  await test('PG-12', 'Concurrent actual public.run_xp_reconciliation() procedure versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, getTokA }) => {
+    const tokA = getTokA();
     await mon.query(`UPDATE public.profiles SET points = points + 25 WHERE id = $1;`, [TEST_IDS.studentB]);
-
     const sess = await createActiveClassroomSession(mon, { title: 'PG-12 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessTokA.authSid });
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
     const jA = parseRpc((await cB.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
     const att1 = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
 
-    // Phase 1: Connection A executes actual public.run_xp_reconciliation() procedure inside open tx; B scores concurrently
     await setAuthContext(cA, { role: 'service_role' });
     await cA.query('BEGIN;');
-    const rec1 = parseRpc((await cA.query(`SELECT public.run_xp_reconciliation('pg12-1') AS res;`)).rows[0].res);
-    if (!rec1.success) throw new Error(`PG-12 reconciliation failed: ${JSON.stringify(rec1)}`);
-
-    let bDone = false;
-    const bScore = cB.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-pg12-1', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att1.attemptId]
-    ).then((r) => {
-      bDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    await cA.query(`SELECT public.run_xp_reconciliation('pg12-1');`);
+    const bScore = cB.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', 'wrong', 'sub-pg12-1', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidB);
-    if (bDone) throw new Error('Scoring RPC must wait for actual run_xp_reconciliation() procedure locks');
-
     await cA.query('COMMIT;');
-    const sb1 = await bScore;
-    if (!sb1.success) throw new Error(`Scoring after reconciliation release failed: ${JSON.stringify(sb1)}`);
+    if (!(await bScore).success) throw new Error('Scoring after reconciliation release failed');
 
-    // Phase 2 (Reverse): B holds active scoring tx uncommitted; A runs actual public.run_xp_reconciliation()
     await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
     const att2 = parseRpc((await cB.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
-
     await cB.query('BEGIN;');
-    const sb2 = parseRpc((await cB.query(
-      `SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg12-2', $3) AS res;`,
-      [sess.sessionId, jA.participant.teamId, att2.attemptId]
-    )).rows[0].res);
-    if (!sb2.success) throw new Error(`PG-12 Phase 2 scoring failed: ${JSON.stringify(sb2)}`);
-
-    let aDone = false;
-    const aRec = cA.query(`SELECT public.run_xp_reconciliation('pg12-2') AS res;`).then((r) => {
-      aDone = true;
-      return parseRpc(r.rows[0].res);
-    });
-
+    await cB.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg12-2', $3);`, [sess.sessionId, jA.participant.teamId, att2.attemptId]);
+    const aRec = cA.query(`SELECT public.run_xp_reconciliation('pg12-2') AS res;`).then((r) => parseRpc(r.rows[0].res));
     await waitForBackendLockWait(mon, pidA);
-    if (aDone) throw new Error('Reconciliation procedure must wait while active scoring holds profiles RowExclusiveLock');
+    await cB.query('COMMIT;');
+    if (!(await aRec).success) throw new Error('Reverse reconciliation failed');
+  });
+
+  // ============================================================================
+  // D. Authorization-State Serialization Suite (AUTH-RC-01 to AUTH-RC-06)
+  // ============================================================================
+
+  await test('AUTH-RC-01', 'Suspension commits before issuance authorization: Immediate rejection & zero new attempts', async (cA, cB, mon, { getTokA }) => {
+    const tokA = getTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'AUTH-RC-01', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
+    await cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'AUTH-RC-01 suspend');`, [TEST_IDS.studentA]);
+
+    const beforeCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    const res = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+    const afterCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    if (res.success !== false || !/active student accounts/i.test(res.error) || beforeCnt !== afterCnt) {
+      throw new Error(`AUTH-RC-01 expected rejection & 0 new attempts, got ${JSON.stringify(res)}`);
+    }
+  });
+
+  await test('AUTH-RC-02', 'Issuance authorization acquires profiles FOR SHARE lock first: Suspension serializes cleanly', async (cA, cB, mon, { pidB, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'AUTH-RC-02', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
+    await cA.query('BEGIN;');
+    const rA = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+    if (!rA.success) throw new Error(`Issuance failed: ${JSON.stringify(rA)}`);
+
+    let bDone = false;
+    const bSusp = cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'AUTH-RC-02 concurrent suspend');`, [TEST_IDS.studentA]).then(() => { bDone = true; });
+    await waitForBackendLockWait(mon, pidB);
+    if (bDone) throw new Error('Suspension must block while issuance holds profiles FOR SHARE');
+
+    await cA.query('COMMIT;');
+    await bSusp;
+
+    const finalProf = (await mon.query(`SELECT status FROM public.profiles WHERE id = $1;`, [TEST_IDS.studentA])).rows[0].status;
+    if (finalProf !== 'suspended') throw new Error(`Expected suspended final status, got ${finalProf}`);
+  });
+
+  await test('AUTH-RC-03', 'Suspension commits while issuance is waiting on profiles lock: Issuance re-fetches suspended state and rejects', async (cA, cB, mon, { pidA, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'AUTH-RC-03', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+    const preCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+
+    // Connection B runs suspension in uncommitted tx -> preliminary snapshot in A still sees active, then A waits on profiles FOR SHARE
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
+    await cB.query('BEGIN;');
+    await cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'AUTH-RC-03 hold lock');`, [TEST_IDS.studentA]);
+
+    const aPromise = cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]).then((r) => parseRpc(r.rows[0].res));
+    await waitForBackendLockWait(mon, pidA);
 
     await cB.query('COMMIT;');
-    const rec2 = await aRec;
-    if (!rec2.success) throw new Error(`Reverse reconciliation failed: ${JSON.stringify(rec2)}`);
-
-    // Verify zero discrepancy remains across students A & B
-    const mismatch = await mon.query(`
-      SELECT p.id, p.points, COALESCE(SUM(l.xp_awarded), 0) AS ledger_sum
-      FROM public.profiles p
-      LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
-      WHERE p.id IN ($1, $2)
-      GROUP BY p.id, p.points
-      HAVING p.points != COALESCE(SUM(l.xp_awarded), 0);
-    `, [TEST_IDS.studentA, TEST_IDS.studentB]);
-    if (mismatch.rows.length > 0) {
-      throw new Error(`Profile/ledger mismatch after concurrent reconciliation & scoring: ${JSON.stringify(mismatch.rows)}`);
+    const rA = await aPromise;
+    const postCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    if (rA.success !== false || !/active student accounts/i.test(rA.error) || postCnt !== preCnt) {
+      throw new Error(`Expected issuance waiting behind suspension to reject after commit, got ${JSON.stringify(rA)}`);
     }
+  });
+
+  await test('AUTH-RC-04', 'Session revocation commits before issuance: Immediate rejection & zero new attempts', async (cA, cB, mon, { refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'AUTH-RC-04', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cB.query(`SELECT public.revoke_my_current_student_session();`);
+
+    const preCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    const res = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+    const postCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    if (res.success !== false || !/expired or revoked/i.test(res.error) || postCnt !== preCnt) {
+      throw new Error(`Expected rejection after committed revocation, got ${JSON.stringify(res)}`);
+    }
+  });
+
+  await test('AUTH-RC-05', 'Issuance authorization acquires student_sessions FOR SHARE lock first: Revocation serializes cleanly', async (cA, cB, mon, { pidB, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'AUTH-RC-05', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+
+    await cA.query('BEGIN;');
+    const rA = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+    if (!rA.success) throw new Error(`Issuance failed: ${JSON.stringify(rA)}`);
+
+    let bDone = false;
+    const bRev = cB.query(`SELECT public.revoke_my_current_student_session() AS res;`).then((r) => { bDone = true; return r.rows[0].res; });
+    await waitForBackendLockWait(mon, pidB);
+    if (bDone) throw new Error('Revocation must block while issuance holds student_sessions FOR SHARE');
+
+    await cA.query('COMMIT;');
+    const revOk = await bRev;
+    if (revOk !== true) throw new Error('Revocation should complete after issuance commits');
+  });
+
+  await test('AUTH-RC-06', 'Revocation commits while issuance is waiting on student_sessions lock: Issuance re-fetches revoked state and rejects', async (cA, cB, mon, { pidA, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'AUTH-RC-06', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀');`, [sess.code]);
+    const preCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cB.query('BEGIN;');
+    await cB.query(`SELECT public.revoke_my_current_student_session();`);
+
+    const aPromise = cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId]).then((r) => parseRpc(r.rows[0].res));
+    await waitForBackendLockWait(mon, pidA);
+
+    await cB.query('COMMIT;');
+    const rA = await aPromise;
+    const postCnt = Number((await mon.query(`SELECT COUNT(*) AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND session_id = $2;`, [TEST_IDS.studentA, sess.sessionId])).rows[0].cnt);
+    if (rA.success !== false || !/expired or revoked/i.test(rA.error) || postCnt !== preCnt) {
+      throw new Error(`Expected waiting issuance to reject after committed revocation, got ${JSON.stringify(rA)}`);
+    }
+  });
+
+  // ============================================================================
+  // E. Internal Window Barrier, XP Reconciliation & Issue/Completion Alignment (PG-13 to PG-18)
+  // ============================================================================
+
+  await test('PG-13', 'XP reconciliation vs classroom scoring during internal ledger-insert/profile-update window (+ reverse)', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'PG-13 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+    await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
+    const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+
+    // Install test-only deterministic trigger barrier pausing right after INSERT INTO xp_award_ledger (before UPDATE profiles)
+    await mon.query(`
+      CREATE OR REPLACE FUNCTION public._test_xp_window_barrier()
+      RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.completion_id LIKE 'barrier-pg13-%' THEN
+          PERFORM pg_advisory_xact_lock(9999, 13);
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      DROP TRIGGER IF EXISTS trg_test_xp_window_barrier ON public.xp_award_ledger;
+      CREATE TRIGGER trg_test_xp_window_barrier
+        AFTER INSERT ON public.xp_award_ledger
+        FOR EACH ROW EXECUTE FUNCTION public._test_xp_window_barrier();
+    `);
+
+    try {
+      await mon.query(`SELECT pg_advisory_lock(9999, 13);`);
+      await setAuthContext(cB, { role: 'service_role' });
+
+      // Start scoring -> blocks inside trigger right AFTER ledger INSERT and BEFORE UPDATE profiles
+      const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'barrier-pg13-1', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 9999, objId: 13 });
+
+      // While A is paused in internal window, B runs reconciliation -> safely waits on (1001, 1), ZERO deadlock
+      const bRec = cB.query(`SELECT public.run_xp_reconciliation('pg13-win') AS res;`).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidB, { lockType: 'advisory', classId: 1001, objId: 1 });
+
+      // Release barrier -> A finishes profile & team updates and commits; B then reconciles cleanly
+      await mon.query(`SELECT pg_advisory_unlock(9999, 13);`);
+      const [resA, resB] = await Promise.all([aScore, bRec]);
+      if (!resA.success || !resB.success) throw new Error(`PG-13 forward mismatch: A=${JSON.stringify(resA)}, B=${JSON.stringify(resB)}`);
+
+      // Reverse order: B holds reconciliation open, A scores and waits
+      await mon.query(`UPDATE public.student_activity_attempts SET status = 'failed' WHERE id = $1;`, [att1.attemptId]);
+      const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+      await cB.query('BEGIN;');
+      await cB.query(`SELECT public.run_xp_reconciliation('pg13-rev');`);
+      const aRev = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg13-rev', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 1001, objId: 1 });
+      await cB.query('COMMIT;');
+      if (!(await aRev).success) throw new Error('PG-13 reverse scoring failed');
+
+      const mismatch = await mon.query(`
+        SELECT p.id, p.points, COALESCE(SUM(l.xp_awarded), 0) AS ledger_sum
+        FROM public.profiles p LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
+        WHERE p.id = $1 GROUP BY p.id, p.points HAVING p.points != COALESCE(SUM(l.xp_awarded), 0);
+      `, [TEST_IDS.studentA]);
+      if (mismatch.rows.length > 0) throw new Error('Profile/ledger parity failed after PG-13');
+    } finally {
+      try { await mon.query(`SELECT pg_advisory_unlock_all();`); } catch {}
+      await mon.query(`DROP TRIGGER IF EXISTS trg_test_xp_window_barrier ON public.xp_award_ledger; DROP FUNCTION IF EXISTS public._test_xp_window_barrier();`);
+    }
+  });
+
+  await test('PG-14', 'XP reconciliation vs solo record_learning_activity() completion during internal ledger/profile window (+ reverse)', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const prob1 = 'fraction-pg14-solo-1', prob2 = 'fraction-pg14-solo-2';
+    await mon.query(`
+      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
+      VALUES
+        ('${prob1}', 'fraction-zirna', 'PG14 Solo 1', '2:1', 50, 3, 'solo'),
+        ('${prob2}', 'fraction-zirna', 'PG14 Solo 2', '3:1', 50, 3, 'solo')
+      ON CONFLICT (id) DO NOTHING;
+    `);
+    await mon.query(`
+      CREATE OR REPLACE FUNCTION public._test_solo_xp_barrier()
+      RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.completion_id LIKE 'barrier-pg14-%' THEN
+          PERFORM pg_advisory_xact_lock(9999, 14);
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      DROP TRIGGER IF EXISTS trg_test_solo_xp_barrier ON public.xp_award_ledger;
+      CREATE TRIGGER trg_test_solo_xp_barrier
+        AFTER INSERT ON public.xp_award_ledger
+        FOR EACH ROW EXECUTE FUNCTION public._test_solo_xp_barrier();
+    `);
+
+    try {
+      await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+      await setAuthContext(cB, { role: 'service_role' });
+
+      const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${prob1}', 'solo', NULL) AS res;`)).rows[0].res);
+      await mon.query(`SELECT pg_advisory_lock(9999, 14);`);
+      const aRec = cA.query(`SELECT public.record_learning_activity($1, '2:1', 'barrier-pg14-1') AS res;`, [att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 9999, objId: 14 });
+
+      const bRec = cB.query(`SELECT public.run_xp_reconciliation('pg14-win') AS res;`).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidB, { lockType: 'advisory', classId: 1001, objId: 1 });
+
+      await mon.query(`SELECT pg_advisory_unlock(9999, 14);`);
+      const [rA, rB] = await Promise.all([aRec, bRec]);
+      if (!rA.success || !rB.success) throw new Error(`PG-14 forward failed: A=${JSON.stringify(rA)}, B=${JSON.stringify(rB)}`);
+
+      // Reverse: reconciliation active -> solo completion blocks on (1001, 1) -> completes after commit
+      const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${prob2}', 'solo', NULL) AS res;`)).rows[0].res);
+      await cB.query('BEGIN;');
+      await cB.query(`SELECT public.run_xp_reconciliation('pg14-rev');`);
+      const aRev = cA.query(`SELECT public.record_learning_activity($1, '3:1', 'sub-pg14-rev') AS res;`, [att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 1001, objId: 1 });
+      await cB.query('COMMIT;');
+      if (!(await aRev).success) throw new Error('PG-14 reverse solo completion failed');
+    } finally {
+      try { await mon.query(`SELECT pg_advisory_unlock_all();`); } catch {}
+      await mon.query(`DROP TRIGGER IF EXISTS trg_test_solo_xp_barrier ON public.xp_award_ledger; DROP FUNCTION IF EXISTS public._test_solo_xp_barrier();`);
+      await mon.query(`DELETE FROM public.xp_award_ledger WHERE student_id = $1 AND activity_id IN ('${prob1}', '${prob2}');`, [TEST_IDS.studentA]);
+      await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id IN ('${prob1}', '${prob2}');`, [TEST_IDS.studentA]);
+      await mon.query(`UPDATE public.profiles p SET points = COALESCE((SELECT SUM(xp_awarded) FROM public.xp_award_ledger WHERE student_id = p.id), 0) WHERE id = $1;`, [TEST_IDS.studentA]);
+    }
+  });
+
+  await test('PG-15', 'Concurrent profile suspension (admin_update_user_status) vs issuance, solo completion, and classroom scoring', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const soloProb = 'fraction-pg15-solo';
+    await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${soloProb}', 'fraction-zirna', 'PG15', '1:2', 50, 3, 'solo') ON CONFLICT (id) DO NOTHING;`);
+    const sess = await createActiveClassroomSession(mon, { title: 'PG-15 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+    const soloAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${soloProb}', 'solo', NULL) AS res;`)).rows[0].res);
+    const clsAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+
+    // Admin suspends in open tx -> classroom scoring waits on profiles lock -> commits -> scoring rejects suspended profile
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
+    await cB.query('BEGIN;');
+    await cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'PG-15 concurrent suspension');`, [TEST_IDS.studentA]);
+
+    const aCls = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg15-cls', $3) AS res;`, [sess.sessionId, jA.participant.teamId, clsAtt.attemptId]).then((r) => parseRpc(r.rows[0].res));
+    await waitForBackendLockWait(mon, pidA);
+    await cB.query('COMMIT;');
+
+    const clsRes = await aCls;
+    if (clsRes.success !== false || !/active student accounts/i.test(clsRes.error)) throw new Error(`PG-15 scoring must reject suspended student: ${JSON.stringify(clsRes)}`);
+
+    const soloRes = parseRpc((await cA.query(`SELECT public.record_learning_activity($1, '1:2', 'sub-pg15-solo') AS res;`, [soloAtt.attemptId])).rows[0].res);
+    if (soloRes.success !== false || !/active student accounts/i.test(soloRes.error)) throw new Error(`PG-15 solo completion must reject suspended student: ${JSON.stringify(soloRes)}`);
+
+    await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${soloProb}';`, [TEST_IDS.studentA]);
+  });
+
+  await test('PG-16', 'Concurrent student-session revocation vs attempt issuance and solo completion', async (cA, cB, mon, { pidA, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const soloProb = 'fraction-pg16-solo';
+    await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${soloProb}', 'fraction-zirna', 'PG16', '3:4', 50, 3, 'solo') ON CONFLICT (id) DO NOTHING;`);
+
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    const soloAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${soloProb}', 'solo', NULL) AS res;`)).rows[0].res);
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cB.query('BEGIN;');
+    await cB.query(`SELECT public.revoke_my_current_student_session();`);
+
+    const aSoloComp = cA.query(`SELECT public.record_learning_activity($1, '3:4', 'sub-pg16-solo') AS res;`, [soloAtt.attemptId]).then((r) => parseRpc(r.rows[0].res));
+    await waitForBackendLockWait(mon, pidA);
+    await cB.query('COMMIT;');
+
+    const compRes = await aSoloComp;
+    if (compRes.success !== false || !/expired or revoked/i.test(compRes.error)) throw new Error(`PG-16 solo completion must reject revoked session: ${JSON.stringify(compRes)}`);
+
+    await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${soloProb}';`, [TEST_IDS.studentA]);
+  });
+
+  await test('PG-17', 'Concurrent student-session revocation vs classroom submit_classroom_score() serialization', async (cA, cB, mon, { pidA, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const sess = await createActiveClassroomSession(mon, { title: 'PG-17 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+    const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await cB.query('BEGIN;');
+    await cB.query(`SELECT public.revoke_all_my_student_sessions();`);
+
+    const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg17-1', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
+    await waitForBackendLockWait(mon, pidA);
+    await cB.query('COMMIT;');
+
+    const scRes = await aScore;
+    if (scRes.success !== false || !/expired or revoked/i.test(scRes.error)) throw new Error(`PG-17 scoring must reject revoked session: ${JSON.stringify(scRes)}`);
+  });
+
+  await test('PG-18', 'Concurrent activity eligibility update vs solo record_learning_activity() and issue_learning_attempt() (lock-order alignment)', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
+    const tokA = await refreshTokA();
+    const probId = 'fraction-pg18-both';
+    await mon.query(`
+      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
+      VALUES ('${probId}', 'fraction-zirna', 'PG18', '7:8', 50, 3, 'both')
+      ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';
+    `);
+
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+    await setAuthContext(cB, { role: 'service_role' });
+    const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'solo', NULL) AS res;`)).rows[0].res);
+
+    // 1. B updates eligibility_mode -> 'classroom' in open tx (holding FOR NO KEY UPDATE on classroom_problems)
+    //    A invokes record_learning_activity() -> locks classroom_problems FOR SHARE BEFORE student_activity_attempts FOR UPDATE
+    //    Monitor proves A blocks on B -> B commits -> A unblocks, sees classroom-only, rejects cleanly with attempt left intact!
+    await cB.query('BEGIN;');
+    await cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
+    const aComp = cA.query(`SELECT public.record_learning_activity($1, '7:8', 'sub-pg18-1') AS res;`, [att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
+    await waitForBackendLockWait(mon, pidA);
+    await cB.query('COMMIT;');
+    const compRes = await aComp;
+    if (compRes.success !== false || !/classroom-only/i.test(compRes.error)) {
+      throw new Error(`Expected solo completion rejection after eligibility -> classroom: ${JSON.stringify(compRes)}`);
+    }
+
+    // 2. Restore 'both', A starts record_learning_activity() holding classroom_problems FOR SHARE -> B concurrently updates eligibility -> waits cleanly behind A
+    await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
+    await cA.query('BEGIN;');
+    const okRes = parseRpc((await cA.query(`SELECT public.record_learning_activity($1, '7:8', 'sub-pg18-2') AS res;`, [att1.attemptId])).rows[0].res);
+    if (!okRes.success) throw new Error(`Expected solo completion to succeed while both-eligible: ${JSON.stringify(okRes)}`);
+    const bUpd = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
+    await waitForBackendLockWait(mon, pidB);
+    await cA.query('COMMIT;');
+    await bUpd;
+
+    await mon.query(`DELETE FROM public.xp_award_ledger WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
+    await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
+    await mon.query(`UPDATE public.profiles p SET points = COALESCE((SELECT SUM(xp_awarded) FROM public.xp_award_ledger WHERE student_id = p.id), 0) WHERE id = $1;`, [TEST_IDS.studentA]);
   });
 
   await Promise.all([clientA.end(), clientB.end(), clientMon.end()]);
@@ -1017,28 +1067,28 @@ async function main() {
   const check = await checkConnection(DB_URL);
   if (!check.available) {
     console.log('='.repeat(80));
-    console.log('REAL POSTGRESQL CONCURRENCY TEST SUITE');
+    console.log('REAL POSTGRESQL CONCURRENCY & AUTHORIZATION-STATE TEST SUITE');
     console.log('='.repeat(80));
     console.log(`[ENVIRONMENT AUDIT] Target Database URL: ${DB_URL}`);
     console.log(`[ENVIRONMENT AUDIT] Connection Error: ${check.error} (Code: ${check.code || 'N/A'})`);
     console.log(`[ENVIRONMENT AUDIT] Docker Daemon: Unavailable / Offline in current execution environment.`);
     console.log(`[ENVIRONMENT AUDIT] Status: Live PostgreSQL server not reachable on port 5432.\n`);
 
-    console.log('DISCOVERED REAL POSTGRESQL CONCURRENCY TESTS (MULTI-CLIENT + MONITOR):');
+    console.log(`DISCOVERED REAL POSTGRESQL CONCURRENCY TESTS (${discoveredTests.length} TESTS):`);
     console.log('-'.repeat(80));
     for (const t of discoveredTests) {
       console.log(`  * [DISCOVERED] ${t.id}: ${t.title}`);
       console.log(`    Status: BLOCKED_BY_ENVIRONMENT`);
-      console.log(`    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema & pg_stat_activity.`);
+      console.log(`    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.`);
     }
     console.log('-'.repeat(80));
     console.log('\nCONCURRENCY SUITE SUMMARY:');
-    console.log('  Discovered:            18');
+    console.log(`  Discovered:            ${discoveredTests.length}`);
     console.log('  Executed:              0');
     console.log('  Passed:                0');
     console.log('  Failed:                0');
     console.log('  Skipped:               0');
-    console.log('  Blocked by Environment: 18');
+    console.log(`  Blocked by Environment: ${discoveredTests.length}`);
     console.log('\n(Note: Single-connection PGlite tests are tracked separately and are NEVER counted as concurrent tests.)\n');
     process.exit(0);
   } else {

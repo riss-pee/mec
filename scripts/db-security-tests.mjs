@@ -2228,9 +2228,9 @@ async function createMigrationTestDb(upToFile = null) {
 
   // Test 67: MIG-01A: Clean Historical Database - Migration Preflight & Index Creation Succeeds
   await runTest('TEST-MIG-01A', 'MIG-01A: Clean historical database allows migration preflight and creates valid unique index', async () => {
-    const dbClean = await createMigrationTestDb('20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const dbClean = await createMigrationTestDb('20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await dbClean.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
-    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql'), 'utf8');
+    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql'), 'utf8');
     await dbClean.exec(migSql);
 
     // Verify index exists
@@ -2244,7 +2244,7 @@ async function createMigrationTestDb(upToFile = null) {
 
   // Test 68: MIG-01B: Historical Duplicate Database - Preflight Explicitly Aborts with Diagnostics & Zero Data Loss
   await runTest('TEST-MIG-01B', 'MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows', async () => {
-    const dbDup = await createMigrationTestDb('20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const dbDup = await createMigrationTestDb('20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     const dupAttId = 'aaaaaaaa-9999-4999-8999-000000000001';
     const subId1 = 'bbbbbbbb-9999-4999-8999-000000000001';
     const subId2 = 'bbbbbbbb-9999-4999-8999-000000000002';
@@ -2281,7 +2281,7 @@ async function createMigrationTestDb(upToFile = null) {
     // Run the actual migration file from disk! Must throw explicit diagnostic exception
     let thrownError = null;
     try {
-      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql'), 'utf8');
+      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql'), 'utf8');
       await dbDup.exec(migSql);
     } catch (err) {
       thrownError = err;
@@ -2320,7 +2320,7 @@ async function createMigrationTestDb(upToFile = null) {
     `);
 
     // Execute migration reconciliation routine
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2348,7 +2348,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec02-init-2', 'system', 'hist', 200, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2371,7 +2371,7 @@ async function createMigrationTestDb(upToFile = null) {
       VALUES ('${sId}', 'rec03-init', 'system', 'hist', 150, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2388,7 +2388,7 @@ async function createMigrationTestDb(upToFile = null) {
       DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const adjRows = await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE student_id = '${sId}';`);
@@ -2409,7 +2409,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec05-admin-pos', 'system', 'admin', 100, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origAdmin = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec05-admin-pos';`);
@@ -2432,7 +2432,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec06-admin-neg', 'system', 'admin', -80, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origNeg = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec06-admin-neg';`);
@@ -2444,7 +2444,7 @@ async function createMigrationTestDb(upToFile = null) {
   await runTest('TEST-REC-07', 'REC-07: Multiple profiles with different discrepancies & reconciliation idempotency', async () => {
     // Re-running migration reconciliation routine must produce 0 additional adjustment rows
     const preCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
-    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
@@ -2806,6 +2806,140 @@ async function createMigrationTestDb(upToFile = null) {
     assert(idxAssignLock < idxAdvLock, 'classroom_session_problems FOR SHARE must precede pg_advisory_xact_lock');
     assert(idxAdvLock < idxProbShare, 'pg_advisory_xact_lock must precede authoritative classroom_problems FOR SHARE');
     assert(idxProbShare < idxAttemptMut, 'Authoritative classroom_problems FOR SHARE must precede attempt mutations');
+  });
+
+  // Phase 1.1.2.3.11 Authorization-State Serialization, XP Barrier & Issue/Completion Alignment
+  await runTest('TEST-AUTH-01', 'AUTH-01 (Sequential): admin_update_user_status() suspension revokes sessions and blocks issuance, solo completion, and classroom scoring', async () => {
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Auth01 Sess', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`);
+      const s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const jC = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu C', '💎', 'alpha') AS res;`), sC.authSid)).rows[0].res;
+
+    const soloAtt = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', 'solo', NULL) AS res;`), sC.authSid)).rows[0].res;
+    const clsAtt = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess.sessionId}') AS res;`), sC.authSid)).rows[0].res;
+    assert(soloAtt.success && clsAtt.success, 'Initial solo & classroom attempts must issue before suspension');
+
+    // Admin suspends Student C
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_update_user_status('${IDS.studentC}', 'suspended', 'Phase 11 suspension test');`));
+
+    // Attempt issuance, solo completion, and classroom scoring must all reject
+    const issAfter = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-solo-1', 'solo', NULL) AS res;`), sC.authSid)).rows[0].res;
+    const soloAfter = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.record_learning_activity('${soloAtt.attemptId}', '2:1', 'comp-auth01') AS res;`), sC.authSid)).rows[0].res;
+    const clsAfter = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${jC.participant.teamId}', 'fraction-team-1', '4:1', 'sub-auth01', '${clsAtt.attemptId}') AS res;`), sC.authSid)).rows[0].res;
+
+    assert(issAfter.success === false && /active student accounts/i.test(issAfter.error), 'Issuance must reject suspended student');
+    assert(soloAfter.success === false && /active student accounts/i.test(soloAfter.error), 'Solo completion must reject suspended student');
+    assert(clsAfter.success === false && /active student accounts/i.test(clsAfter.error), 'Classroom scoring must reject suspended student');
+
+    // Restore Student C status
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_update_user_status('${IDS.studentC}', 'active', 'Restore Student C');`));
+  });
+
+  await runTest('TEST-AUTH-02', 'AUTH-02 (Sequential): revoke_my_current_student_session() blocks issuance, solo completion, and classroom scoring', async () => {
+    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
+    const sess = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
+      const r = await db.query(`SELECT public.create_classroom_session('Auth02 Sess', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`);
+      const s = r.rows[0].res;
+      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
+      return s;
+    }));
+    const jC = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.join_classroom_session('${sess.code}', 'Stu C', '💎', 'beta') AS res;`), sC.authSid)).rows[0].res;
+
+    const soloAtt = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('optics-lab', 'optics-solo-1', 'solo', NULL) AS res;`), sC.authSid)).rows[0].res;
+    const clsAtt = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess.sessionId}') AS res;`), sC.authSid)).rows[0].res;
+
+    // Revoke bound student session
+    await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.revoke_my_current_student_session();`), sC.authSid);
+
+    const issAfter = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.issue_learning_attempt('abacus-math', 'abacus-solo-1', 'solo', NULL) AS res;`), sC.authSid)).rows[0].res;
+    const soloAfter = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.record_learning_activity('${soloAtt.attemptId}', '20', 'comp-auth02') AS res;`), sC.authSid)).rows[0].res;
+    const clsAfter = (await asRole(db, 'authenticated', IDS.studentC, () =>
+      db.query(`SELECT public.submit_classroom_score('${sess.sessionId}', '${jC.participant.teamId}', 'fraction-team-1', '4:1', 'sub-auth02', '${clsAtt.attemptId}') AS res;`), sC.authSid)).rows[0].res;
+
+    assert(issAfter.success === false && /expired or revoked/i.test(issAfter.error), 'Issuance must reject revoked session');
+    assert(soloAfter.success === false && /expired or revoked/i.test(soloAfter.error), 'Solo completion must reject revoked session');
+    assert(clsAfter.success === false && /expired or revoked/i.test(clsAfter.error), 'Classroom scoring must reject revoked session');
+
+    // Verify has_active_student_session is VOLATILE
+    const volChk = (await db.query(`SELECT provolatile FROM pg_proc WHERE proname = 'has_active_student_session' AND pronamespace = 'public'::regnamespace;`)).rows[0].provolatile;
+    assert(volChk === 'v', `has_active_student_session must be VOLATILE ('v'), got '${volChk}'`);
+  });
+
+  await runTest('TEST-XP-01', 'XP-01: XP barrier (1001, 1) and profiles -> xp_award_ledger lock ordering enforced across all XP writers & reconciliation', async () => {
+    const procs = (await db.query(`
+      SELECT proname, prosrc FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace
+        AND proname IN ('run_xp_reconciliation', 'submit_classroom_score', 'record_learning_activity', 'admin_adjust_student_xp');
+    `)).rows;
+    const byName = Object.fromEntries(procs.map((p) => [p.proname, p.prosrc.replace(/--.*$/gm, '')]));
+
+    assert(byName.run_xp_reconciliation.includes('PERFORM pg_advisory_xact_lock(1001, 1)'), 'run_xp_reconciliation must take exclusive XP barrier (1001, 1)');
+    assert(byName.run_xp_reconciliation.indexOf('pg_advisory_xact_lock(1001, 1)') < byName.run_xp_reconciliation.indexOf('LOCK TABLE public.profiles'), 'XP barrier must precede table locks in reconciliation');
+
+    for (const writer of ['submit_classroom_score', 'record_learning_activity', 'admin_adjust_student_xp']) {
+      const s = byName[writer];
+      const idxBarrier = s.indexOf('PERFORM pg_advisory_xact_lock_shared(1001, 1)');
+      const idxProf = s.indexOf('FROM public.profiles');
+      const idxLedg = s.indexOf('INSERT INTO public.xp_award_ledger');
+      assert(idxBarrier > 0, `${writer} must acquire shared XP barrier (1001, 1)`);
+      assert(idxBarrier < idxProf && idxProf < idxLedg, `${writer} must acquire shared XP barrier -> profiles FOR UPDATE -> xp_award_ledger INSERT`);
+    }
+  });
+
+  await runTest('TEST-INV-01', 'INV-01: issue_learning_attempt(), record_learning_activity(), and submit_classroom_score() all lock classroom_problems FOR SHARE before student_activity_attempts and lock profiles -> student_sessions', async () => {
+    const procs = (await db.query(`
+      SELECT proname, prosrc FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace
+        AND proname IN ('issue_learning_attempt', 'record_learning_activity', 'submit_classroom_score');
+    `)).rows;
+    const byName = Object.fromEntries(procs.map((p) => [p.proname, p.prosrc.replace(/--.*$/gm, '')]));
+
+    // 1. issue_learning_attempt: classroom_problems FOR SHARE -> profiles FOR SHARE -> student_sessions FOR SHARE -> student_activity_attempts mutations
+    const iss = byName.issue_learning_attempt;
+    const issAuthStart = iss.indexOf('PERFORM pg_advisory_xact_lock(v_lock_key)');
+    const issProbShare = iss.indexOf('FROM public.classroom_problems', issAuthStart);
+    const issProfShare = iss.indexOf('FROM public.profiles', issProbShare);
+    const issSessShare = iss.indexOf('FROM public.student_sessions', issProfShare);
+    const issAttMut = iss.indexOf('UPDATE public.student_activity_attempts', issSessShare);
+    assert(issProbShare > 0 && issProfShare > issProbShare && issSessShare > issProfShare && issAttMut > issSessShare,
+      'issue_learning_attempt must lock classroom_problems FOR SHARE -> profiles FOR SHARE -> student_sessions FOR SHARE -> student_activity_attempts');
+
+    // 2. record_learning_activity: pg_advisory_xact_lock -> classroom_problems FOR SHARE -> student_activity_attempts FOR UPDATE -> profiles FOR UPDATE -> student_sessions FOR SHARE
+    const rec = byName.record_learning_activity;
+    const recAdv = rec.indexOf('PERFORM pg_advisory_xact_lock(v_lock_key)');
+    const recProb = rec.indexOf('FROM public.classroom_problems', recAdv);
+    const recAtt = rec.indexOf('FROM public.student_activity_attempts', recProb);
+    const recProf = rec.indexOf('FROM public.profiles', recAtt);
+    const recSess = rec.indexOf('FROM public.student_sessions', recProf);
+    assert(recAdv > 0 && recProb > recAdv && recAtt > recProb && recProf > recAtt && recSess > recProf,
+      'record_learning_activity must lock advisory -> classroom_problems FOR SHARE -> student_activity_attempts FOR UPDATE -> profiles FOR UPDATE -> student_sessions FOR SHARE');
+
+    // 3. submit_classroom_score: classroom_problems FOR SHARE -> student_activity_attempts FOR UPDATE -> profiles FOR UPDATE -> student_sessions FOR SHARE
+    const sub = byName.submit_classroom_score;
+    const subProb = sub.indexOf('FROM public.classroom_problems');
+    const subAtt = sub.indexOf('FROM public.student_activity_attempts', subProb);
+    const subProf = sub.indexOf('FROM public.profiles', subAtt);
+    const subSess = sub.indexOf('FROM public.student_sessions', subProf);
+    assert(subProb > 0 && subAtt > subProb && subProf > subAtt && subSess > subProf,
+      'submit_classroom_score must lock classroom_problems FOR SHARE -> student_activity_attempts FOR UPDATE -> profiles FOR UPDATE -> student_sessions FOR SHARE');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

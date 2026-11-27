@@ -1,0 +1,116 @@
+﻿
+> fraction-zirna-suite@0.1.0 test:concurrency:pg
+> node scripts/postgres-concurrency-tests.mjs
+
+================================================================================
+REAL POSTGRESQL CONCURRENCY & AUTHORIZATION-STATE TEST SUITE
+================================================================================
+[ENVIRONMENT AUDIT] Target Database URL: postgresql://postgres:postgres@localhost:5432/postgres
+[ENVIRONMENT AUDIT] Connection Error:  (Code: ECONNREFUSED)
+[ENVIRONMENT AUDIT] Docker Daemon: Unavailable / Offline in current execution environment.
+[ENVIRONMENT AUDIT] Status: Live PostgreSQL server not reachable on port 5432.
+
+DISCOVERED REAL POSTGRESQL CONCURRENCY TESTS (30 TESTS):
+--------------------------------------------------------------------------------
+  * [DISCOVERED] PG-01: Session closure versus scoring lock serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-02: Assignment removal versus scoring lock serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-03: Eligibility update versus scoring FOR SHARE serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-04: Participant removal versus scoring row lock serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-05: Concurrent duplicate attempt row lock serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-06: Ledger table lock versus live insert serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AI-01: Authenticated concurrent issuance (max_attempts = 1): Advisory lock serialization & idempotent return
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AI-02: Authenticated concurrent issuance (max_attempts = 2): Exact attempt counts and IDs across rounds
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AI-03: Authenticated concurrent issuance after 1 failed attempt (max_attempts = 2) & anti-replay check
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AI-04: Authenticated concurrent issuance across different activities: Zero unnecessary blocking
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AI-05: Authenticated concurrent issuance across different students: Isolated advisory lock execution
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AI-06: Authenticated solo vs classroom issuance separation: Distinct lock identities & authorization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-07: Concurrent session lifecycle RPC (teacher host) versus submit_classroom_score() (student)
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-08: Concurrent assignment removal versus submit_classroom_score() RPC
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-09: Concurrent eligibility update (both -> solo) versus submit_classroom_score() RPC
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-10: Concurrent participant removal (teacher host) versus submit_classroom_score() RPC
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-11: Concurrent duplicate submit_classroom_score() RPCs for identical attempt ID
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-12: Concurrent actual public.run_xp_reconciliation() procedure versus submit_classroom_score() RPC
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AUTH-RC-01: Suspension commits before issuance authorization: Immediate rejection & zero new attempts
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AUTH-RC-02: Issuance authorization acquires profiles FOR SHARE lock first: Suspension serializes cleanly
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AUTH-RC-03: Suspension commits while issuance is waiting on profiles lock: Issuance re-fetches suspended state and rejects
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AUTH-RC-04: Session revocation commits before issuance: Immediate rejection & zero new attempts
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AUTH-RC-05: Issuance authorization acquires student_sessions FOR SHARE lock first: Revocation serializes cleanly
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] AUTH-RC-06: Revocation commits while issuance is waiting on student_sessions lock: Issuance re-fetches revoked state and rejects
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-13: XP reconciliation vs classroom scoring during internal ledger-insert/profile-update window (deterministic trigger barrier + reverse)
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-14: XP reconciliation vs solo record_learning_activity() completion during internal ledger/profile window (+ reverse)
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-15: Concurrent profile suspension (admin_update_user_status) vs issuance, solo completion, and classroom scoring
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-16: Concurrent student-session revocation vs attempt issuance and solo completion
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-17: Concurrent student-session revocation vs classroom submit_classroom_score() serialization
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+  * [DISCOVERED] PG-18: Concurrent activity eligibility update vs solo record_learning_activity() and issue_learning_attempt() (lock-order alignment)
+    Status: BLOCKED_BY_ENVIRONMENT
+    Reason: Requires live TCP/IP PostgreSQL server with Supabase auth schema, triggers, & pg_stat_activity.
+--------------------------------------------------------------------------------
+
+CONCURRENCY SUITE SUMMARY:
+  Discovered:            30
+  Executed:              0
+  Passed:                0
+  Failed:                0
+  Skipped:               0
+  Blocked by Environment: 30
+
+(Note: Single-connection PGlite tests are tracked separately and are NEVER counted as concurrent tests.)
+

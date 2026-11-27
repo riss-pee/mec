@@ -1,0 +1,125 @@
+﻿
+> fraction-zirna-suite@0.1.0 test:security:db
+> node scripts/db-security-tests.mjs
+
+=== ZIRNA STEM STUDIO — Phase 1.1.2.1 Isolated DB Security Test Suite ===
+
+Note: pgcrypto WASM extension not bundled in PGlite; loading deterministic PL/pgSQL crypto shim for isolated test.
+
+Applying 22 forward-only migrations...
+  Applied: 20261113000000_classroom_multiplayer_auth.sql
+  Applied: 20261113010000_admin_platform_management.sql
+  Applied: 20261113020000_student_provisioning_and_approvals.sql
+  Applied: 20261125000000_secure_student_credentials.sql
+  Applied: 20261125010000_hardened_admin_audit_and_rbac.sql
+  Applied: 20261125020000_classroom_authoritative_persistence.sql
+  Applied: 20261125030000_phase_1_1_1_security_hardening.sql
+  Applied: 20261125040000_phase_1_1_2_security_hardening.sql
+  Applied: 20261125050000_phase_1_1_2_1_critical_security_fixes.sql
+  Applied: 20261125060000_phase_1_1_2_2_session_and_progress_integrity.sql
+  Applied: 20261125070000_phase_1_1_2_3_session_and_xp_anti_replay.sql
+  Applied: 20261125080000_phase_1_1_2_3_1_classroom_activity_and_progress_closure.sql
+  Applied: 20261125090000_phase_1_1_2_3_2_explicit_activity_mode_and_scoring_consistency.sql
+  Applied: 20261126100000_phase_1_1_2_3_3_final_scoring_and_authorization_closure.sql
+  Applied: 20261126110000_phase_1_1_2_3_4_xp_ledger_atomicity_and_final_integrity.sql
+  Applied: 20261126120000_phase_1_1_2_3_5_transactional_classroom_scoring_and_reconciliation.sql
+  Applied: 20261126130000_phase_1_1_2_3_6_race_condition_closure_and_safe_migration.sql
+  Applied: 20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql
+  Applied: 20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql
+  Applied: 20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql
+  Applied: 20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql
+  Applied: 20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql
+
+Executing Phase 1.1.2.1 Security Verification Tests...
+
+  [PASS] TEST-01: Anonymous score submission is rejected
+  [PASS] TEST-02: Student cannot award points to another team
+  [PASS] TEST-03: Student cannot modify own score via direct table UPDATE
+  [PASS] TEST-04: Student cannot modify another participant record
+  [PASS] TEST-05: Duplicate submission IDs cannot duplicate points (idempotency)
+  [PASS] TEST-06: Participant cannot submit scores to another session
+  [PASS] TEST-07: Anonymous users cannot access private participant records
+  [PASS] TEST-08: CRITICAL-01: Native auth_session_id binding, Session A vs B isolation, no ledger-ID fallback
+  [PASS] TEST-09: Suspended teachers cannot reset student PINs
+  [PASS] TEST-10: Teachers cannot provision credentials for unrelated students
+  [PASS] TEST-11: HIGH-01: Indistinguishable errors across nonexistent, wrong PIN, locked, and suspended accounts
+  [PASS] TEST-12: Expired student sessions are rejected server-side
+  [PASS] TEST-13: Non-admins cannot call admin RPCs; super-admin required for admin role escalation
+  [PASS] TEST-14: Audit logs cannot be directly inserted, modified, or deleted
+  [PASS] TEST-15: HIGH-03: Realtime RLS blocks unauthorized subscribe/broadcast and suspended students
+  [PASS] TEST-20: CRITICAL-02: Account deletion failure recovery, negative guards, and service_role finalization
+  [PASS] TEST-21: HIGH-04: Native inet parser rejects malformed IPs; cf-connecting-ip trusted; no shared DoS bucket
+  [PASS] TEST-23: HIGH-02: Balanced team allocation & re-join team-hopping prevention (single-conn PGlite)
+  [PASS] TEST-24: CRITICAL-03: Session-scoped problems, cross-module rejection, attempt limits & all 7 modules
+  [PASS] TEST-25: CRITICAL-02: Student cannot directly modify points, role, or status on profiles
+  [PASS] TEST-26: CRITICAL-02: Direct client writes to progress, XP ledger, and achievement tables rejected
+  [PASS] TEST-27: CRITICAL-03: Attempt issuance, XP anti-replay, incorrect accounting, cross-student/expired/limit checks
+  [PASS] TEST-28: CRITICAL-02: Non-admin cannot call admin_adjust_student_xp; admin adjustment writes ledger + audit
+  [PASS] TEST-29: CRITICAL-02: Legacy session RPCs revoked from anon/authenticated and verified in pg_proc
+  [PASS] TEST-CA-01: CRITICAL-01: Explicit activity mode parameter validation and mutual exclusion
+  [PASS] TEST-AL-01: CRITICAL-02: Session-specific attempt limit (max_attempts = 1) overrides global default (3)
+  [PASS] TEST-AL-02: CRITICAL-02: Completion revalidates session status, student membership, and assignment
+  [PASS] TEST-PM-01: HIGH-01 & HIGH-02: Authoritative progress summary disentangles attempted vs completed and bounds time
+  [PASS] TEST-EM-01: Explicit mode validation and rejection of invalid or forged mode parameters
+  [PASS] TEST-EM-02: Completion revalidation: Removing activity from session rejects completion
+  [PASS] TEST-EM-03: Completion revalidation: Student removed from participants rejects completion
+  [PASS] TEST-EM-04: Dynamic attempt limit reduction: Lowering session limit blocks further attempts
+  [PASS] TEST-EM-05: Fallback to global max_attempts when session max_attempts is NULL
+  [PASS] TEST-EL-01: Both-mode activity: solo attempt succeeds and completes
+  [PASS] TEST-EL-02: Both-mode activity: classroom attempt succeeds and completes via submit_classroom_score
+  [PASS] TEST-EL-03: Transition from both to solo after classroom attempt issuance causes completion rejection
+  [PASS] TEST-EL-04: Transition from both to classroom after solo attempt issuance causes completion rejection
+  [PASS] TEST-EL-05: Fail-closed registry: Inserting problem with NULL or missing eligibility_mode is rejected
+  [PASS] TEST-SC-01: Unified scoring awards XP exactly once to ledger and profile; repeats rejected
+  [PASS] TEST-SC-04: Legacy scoring RPC bypass prevention: submit_classroom_score without attemptId rejected
+  [PASS] TEST-SC-05: Direct call to record_learning_activity for classroom attempt is rejected
+  [PASS] TEST-HD-01: Historical attempt classification backfill: session_id attempts backfilled to classroom
+  [PASS] TEST-SC-06: Cross-session completion ID reuse: Second award cannot increase profile points without ledger row
+  [PASS] TEST-SC-07: Solo completion ID reuse: Second award cannot increase profile points without ledger row
+  [PASS] TEST-SC-08: Attempt ID replay: One attempt can produce at most one XP award; replay rejected
+  [PASS] TEST-SC-09: Ledger uniqueness conflict: Conflicting ledger entry prevents profile point increment
+  [PASS] TEST-SC-10: Ledger reconciliation: Profile points and ledger sums are strictly 100% in sync
+  [PASS] TEST-CM-01: Cross-module validation: Problem module must match session module; NULL metadata rejected
+  [PASS] TEST-TM-01: Team accuracy: Strictly derived from total and correct submissions across sequence
+  [PASS] TEST-SC-11: SC-11: Cross-session completion ID reuse has zero side effects in target session
+  [PASS] TEST-SC-12: SC-12: Attempt replay with different submission ID is rejected without side effects
+  [PASS] TEST-SC-13: SC-13: Pre-existing attempt-ID ledger entry rejects scoring without side effects
+  [PASS] TEST-SC-14: SC-14: Concurrent submissions for the same attempt produce exactly 1 success
+  [PASS] TEST-HR-01: HR-01: Full Historical XP reconciliation covers all 6 test scenarios & idempotency
+  [PASS] TEST-RC-01: RC-01: Session closure versus scoring serializes safely (no scoring after closure)
+  [PASS] TEST-RC-02: RC-02: Assignment removal versus scoring rejects unassigned problem scoring
+  [PASS] TEST-RC-03: RC-03: Activity eligibility change to solo rejects classroom attempt scoring
+  [PASS] TEST-RC-04: RC-04: Student removal versus scoring prevents scoring for non-participants
+  [PASS] TEST-RC-05: RC-05: Duplicate attempt index preflight detects duplicates without silent deletion
+  [PASS] TEST-EX-01A: EX-01A: Preflight conflict check rejects submission before mutation block with zero side effects
+  [PASS] TEST-EX-01B: EX-01B: Exception handler rollback proof inside mutation block guarantees 100% savepoint atomicity across all 12 metrics
+  [PASS] TEST-MIG-01A: MIG-01A: Clean historical database allows migration preflight and creates valid unique index
+  [PASS] TEST-MIG-01B: MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows
+  [PASS] TEST-REC-01: REC-01: Profile points > ledger sum (positive adjustment chunked <= 200 XP)
+  [PASS] TEST-REC-02: REC-02: Ledger sum > profile points (negative adjustment chunked >= -500 XP)
+  [PASS] TEST-REC-03: REC-03: Zero points with nonzero ledger reconciled to 0
+  [PASS] TEST-REC-04: REC-04: Both totals equal zero generates 0 adjustments
+  [PASS] TEST-REC-05: REC-05: Existing positive administrative adjustments preserved
+  [PASS] TEST-REC-06: REC-06: Existing negative administrative adjustments preserved
+  [PASS] TEST-REC-07: REC-07: Multiple profiles with different discrepancies & reconciliation idempotency
+  [PASS] TEST-LOCK-01: LOCK-01: Lock acquisition hierarchy consistency across record_learning_activity and submit_classroom_score
+  [PASS] TEST-IS-01: IS-01: Session closure before attempt issuance rejects classroom attempt issuance
+  [PASS] TEST-IS-02: IS-02: Assignment removal before attempt issuance rejects classroom attempt issuance
+  [PASS] TEST-IS-03: IS-03: Incompatible activity eligibility mode rejects attempt issuance in both directions
+  [PASS] TEST-IS-04: IS-04: Suspended student profile is rejected at attempt issuance
+  [PASS] TEST-IS-05: IS-05: Revoked student session is rejected at attempt issuance
+  [PASS] TEST-IS-06: IS-06: Repeated issuance returns existing active attempt idempotently (zero row duplication)
+  [PASS] TEST-IS-07: IS-07: Serialized attempt_number increment across sequential attempts
+  [PASS] TEST-IS-08: IS-08: Maximum attempt limit strictly blocks issuance once limit is reached
+  [PASS] TEST-IS-09: IS-09: Per-activity issuance lock key derivation & collision independence
+  [PASS] TEST-IS-10: IS-10: NULL/empty module_id, activity_id, mode, and invalid session ID are rejected fail-closed
+  [PASS] TEST-IS-11: IS-11: run_xp_reconciliation() privilege restriction & authoritative execution
+  [PASS] TEST-IS-12: IS-12: Attempt expiration uses clock_timestamp() after lock acquisition rather than transaction start now()
+  [PASS] TEST-IS-13: IS-13: issue_learning_attempt() SQL acquires classroom locks before advisory lock and classroom_problems FOR SHARE
+  [PASS] TEST-AUTH-01: AUTH-01 (Sequential): admin_update_user_status() suspension revokes sessions and blocks issuance, solo completion, and classroom scoring
+  [PASS] TEST-AUTH-02: AUTH-02 (Sequential): revoke_my_current_student_session() blocks issuance, solo completion, and classroom scoring
+  [PASS] TEST-XP-01: XP-01: XP barrier (1001, 1) and profiles -> xp_award_ledger lock ordering enforced across all XP writers & reconciliation
+  [PASS] TEST-INV-01: INV-01: issue_learning_attempt(), record_learning_activity(), and submit_classroom_score() all lock classroom_problems FOR SHARE before student_activity_attempts and lock profiles -> student_sessions
+
+Summary: 88 passed, 0 failed (Total: 88)
+
