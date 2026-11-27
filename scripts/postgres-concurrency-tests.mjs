@@ -55,6 +55,7 @@ const discoveredTests = [
   { id: 'PG-16', title: 'Concurrent student-session revocation vs attempt issuance and solo completion' },
   { id: 'PG-17', title: 'Concurrent student-session revocation vs classroom submit_classroom_score() serialization' },
   { id: 'PG-18', title: 'Concurrent activity eligibility update vs issue_learning_attempt() and record_learning_activity() (lock-order alignment)' },
+  { id: 'PG-19', title: 'Concurrent admin_adjust_student_xp() vs run_xp_reconciliation() (+ deterministic internal-window barrier & negative floor parity)' },
 ];
 
 function parseRpc(val) {
@@ -1141,6 +1142,95 @@ async function runRealConcurrencySuite(url) {
     }
   });
 
+  await test('PG-19', 'Concurrent admin_adjust_student_xp() vs run_xp_reconciliation() (+ deterministic internal-window barrier & negative floor parity)', async (cA, cB, mon, { pidA, pidB }) => {
+    const targetStudent = TEST_IDS.studentB;
+    await mon.query(`SELECT public.run_xp_reconciliation('pg19-pre');`);
+    const initialRow = (await mon.query(`SELECT points FROM public.profiles WHERE id = $1;`, [targetStudent])).rows[0];
+    let cur = Number(initialRow.points);
+
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.admin });
+    await setAuthContext(cB, { role: 'service_role' });
+
+    // Normalize studentB to exact 100 XP / 100 ledger points
+    while (cur < 100) {
+      const step = Math.min(200, 100 - cur);
+      await cA.query(`SELECT public.admin_adjust_student_xp($1, $2, 'PG-19 normalize balance');`, [targetStudent, step]);
+      cur += step;
+    }
+    while (cur > 100) {
+      const step = Math.max(-500, 100 - cur);
+      await cA.query(`SELECT public.admin_adjust_student_xp($1, $2, 'PG-19 normalize balance');`, [targetStudent, step]);
+      cur += step;
+    }
+
+    await mon.query(`
+      CREATE OR REPLACE FUNCTION public._test_admin_xp_barrier()
+      RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.source = 'admin_adjustment'
+           AND NEW.completion_id LIKE 'adj_%'
+           AND NEW.student_id = '${TEST_IDS.studentB}'::uuid THEN
+          PERFORM pg_advisory_xact_lock(9999, 19);
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      DROP TRIGGER IF EXISTS trg_test_admin_xp_barrier ON public.xp_award_ledger;
+      CREATE TRIGGER trg_test_admin_xp_barrier
+        AFTER INSERT ON public.xp_award_ledger
+        FOR EACH ROW EXECUTE FUNCTION public._test_admin_xp_barrier();
+    `);
+
+    try {
+      // 1. Forward barrier order: admin_adjust_student_xp(-200 on 100 balance -> applied -100) pauses AFTER ledger insert BEFORE profile update;
+      //    reconciliation enters concurrently and safely blocks on exclusive XP barrier (1001, 1) without deadlock.
+      await mon.query(`SELECT pg_advisory_lock(9999, 19);`);
+      const aAdjFwd = cA.query(`SELECT public.admin_adjust_student_xp($1, -200, 'PG-19 forward floor barrier') AS ok;`, [targetStudent]).then((r) => r.rows[0].ok);
+      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 9999, objId: 19 });
+
+      const bRecFwd = cB.query(`SELECT public.run_xp_reconciliation('pg19-fwd') AS res;`).then((r) => parseRpc(r.rows[0].res));
+      await waitForBackendLockWait(mon, pidB, { lockType: 'advisory', classId: 1001, objId: 1 });
+
+      await mon.query(`SELECT pg_advisory_unlock(9999, 19);`);
+      const [fwdOk, fwdRec] = await Promise.all([aAdjFwd, bRecFwd]);
+      if (fwdOk !== true || !fwdRec.success || Number(fwdRec.adjustmentsWritten) !== 0) {
+        throw new Error(`PG-19 forward mismatch: adj=${fwdOk}, rec=${JSON.stringify(fwdRec)}`);
+      }
+
+      const stAfterFwd = (await mon.query(`
+        SELECT p.points, COALESCE(SUM(l.xp_awarded), 0)::int AS ledger_sum
+        FROM public.profiles p LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
+        WHERE p.id = $1 GROUP BY p.id, p.points;
+      `, [targetStudent])).rows[0];
+      if (Number(stAfterFwd.points) !== 0 || Number(stAfterFwd.ledger_sum) !== 0) {
+        throw new Error(`PG-19 forward parity/floor failed: ${JSON.stringify(stAfterFwd)}`);
+      }
+
+      // 2. Reverse order: reconciliation holds exclusive (1001, 1) first -> admin_adjust_student_xp(+100 then -200 -> 0) waits cleanly and preserves parity
+      await cA.query(`SELECT public.admin_adjust_student_xp($1, 100, 'PG-19 restore 100 for reverse check');`, [targetStudent]);
+
+      await cB.query('BEGIN;');
+      await cB.query(`SELECT public.run_xp_reconciliation('pg19-rev');`);
+      const aAdjRev = cA.query(`SELECT public.admin_adjust_student_xp($1, -200, 'PG-19 reverse floor check') AS ok;`, [targetStudent]).then((r) => r.rows[0].ok);
+      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 1001, objId: 1 });
+      await cB.query('COMMIT;');
+
+      if ((await aAdjRev) !== true) throw new Error('PG-19 reverse admin_adjust_student_xp failed');
+
+      const mismatch = await mon.query(`
+        SELECT p.id, p.points, COALESCE(SUM(l.xp_awarded), 0)::int AS ledger_sum
+        FROM public.profiles p LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
+        WHERE p.role = 'student' GROUP BY p.id, p.points HAVING p.points != COALESCE(SUM(l.xp_awarded), 0);
+      `);
+      if (mismatch.rows.length > 0) {
+        throw new Error(`PG-19 final parity check failed: ${JSON.stringify(mismatch.rows)}`);
+      }
+    } finally {
+      try { await mon.query(`SELECT pg_advisory_unlock_all();`); } catch {}
+      await mon.query(`DROP TRIGGER IF EXISTS trg_test_admin_xp_barrier ON public.xp_award_ledger; DROP FUNCTION IF EXISTS public._test_admin_xp_barrier();`);
+    }
+  });
+
   await Promise.all([clientA.end(), clientB.end(), clientMon.end()]);
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})`);
@@ -1148,12 +1238,13 @@ async function runRealConcurrencySuite(url) {
 }
 
 async function main() {
+  const redactedUrl = DB_URL.replace(/:[^:@/]+@/, ':***@');
   const check = await checkConnection(DB_URL);
   if (!check.available) {
     console.log('='.repeat(80));
     console.log('REAL POSTGRESQL CONCURRENCY & AUTHORIZATION-STATE TEST SUITE');
     console.log('='.repeat(80));
-    console.log(`[ENVIRONMENT AUDIT] Target Database URL: ${DB_URL}`);
+    console.log(`[ENVIRONMENT AUDIT] Target Database URL: ${redactedUrl}`);
     console.log(`[ENVIRONMENT AUDIT] Connection Error: ${check.error} (Code: ${check.code || 'N/A'})`);
     console.log(`[ENVIRONMENT AUDIT] Docker Daemon: Unavailable / Offline in current execution environment.`);
     console.log(`[ENVIRONMENT AUDIT] Status: Live PostgreSQL server not reachable on port 5432.\n`);

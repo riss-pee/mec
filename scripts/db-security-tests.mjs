@@ -2448,6 +2448,9 @@ async function createMigrationTestDb(upToFile = null) {
     await db.exec(fs.readFileSync(migFile, 'utf8'));
     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
+
+    // Advance chronological migration state back to 20261127020000 (Phase 1.1.2.3.13) before remaining tests
+    await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql'), 'utf8'));
   });
 
   // Test 76: Lock Hierarchy Verification
@@ -2940,6 +2943,187 @@ async function createMigrationTestDb(upToFile = null) {
     const subSess = sub.indexOf('FROM public.student_sessions', subProf);
     assert(subProb > 0 && subAtt > subProb && subProf > subAtt && subSess > subProf,
       'submit_classroom_score must lock classroom_problems FOR SHARE -> student_activity_attempts FOR UPDATE -> profiles FOR UPDATE -> student_sessions FOR SHARE');
+  });
+
+  // Phase 1.1.2.3.13: Administrative XP Accounting Zero-Floor Parity & ACL Hardening Tests
+  async function getStudentXpState(studentId) {
+    const res = await db.query(`
+      SELECT p.points,
+             COALESCE((SELECT SUM(l.xp_awarded) FROM public.xp_award_ledger l WHERE l.student_id = p.id), 0)::int AS ledger_sum
+      FROM public.profiles p
+      WHERE p.id = $1;
+    `, [studentId]);
+    return res.rows[0];
+  }
+
+  async function resetStudentBalanceTo(studentId, targetPoints, tag) {
+    await db.exec(`SELECT public.run_xp_reconciliation('${tag}-pre');`);
+    const st = await getStudentXpState(studentId);
+    let cur = Number(st.points);
+    while (cur < targetPoints) {
+      const step = Math.min(200, targetPoints - cur);
+      await asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_adjust_student_xp($1, $2, 'Test balance setup');`, [studentId, step]));
+      cur += step;
+    }
+    while (cur > targetPoints) {
+      const step = Math.max(-500, targetPoints - cur);
+      await asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_adjust_student_xp($1, $2, 'Test balance setup');`, [studentId, step]));
+      cur += step;
+    }
+    const synced = await getStudentXpState(studentId);
+    assert(Number(synced.points) === targetPoints && Number(synced.ledger_sum) === targetPoints,
+      `Setup balance mismatch for ${studentId}: expected ${targetPoints}, got ${JSON.stringify(synced)}`);
+  }
+
+  await runTest('TEST-XP-ADJ-01', 'XP-ADJ-01: Positive adjustment from 100 (+50 -> 150) & 0 (+50 -> 50) maintains ledger parity + audit log', async () => {
+    await resetStudentBalanceTo(IDS.studentD, 0, 'adj01a');
+    const okZero = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_adjust_student_xp($1, 50, 'Zero balance reward') AS ok;`, [IDS.studentD]))).rows[0].ok;
+    assert(okZero === true, 'Positive adjustment from zero must return true');
+    const stZero = await getStudentXpState(IDS.studentD);
+    assert(Number(stZero.points) === 50 && Number(stZero.ledger_sum) === 50, `Expected 50/50 after 0 + 50, got ${JSON.stringify(stZero)}`);
+
+    await resetStudentBalanceTo(IDS.studentD, 100, 'adj01b');
+    const ok100 = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_adjust_student_xp($1, 50, 'Olympiad milestone') AS ok;`, [IDS.studentD]))).rows[0].ok;
+    assert(ok100 === true, 'Positive adjustment from 100 must return true');
+    const st100 = await getStudentXpState(IDS.studentD);
+    assert(Number(st100.points) === 150 && Number(st100.ledger_sum) === 150, `Expected 150/150 after 100 + 50, got ${JSON.stringify(st100)}`);
+
+    const latestAudit = (await db.query(`
+      SELECT details FROM public.admin_audit_logs
+      WHERE action = 'STUDENT_XP_ADJUSTED' AND target_resource LIKE '%${IDS.studentD}%'
+      ORDER BY created_at DESC, id DESC LIMIT 1;
+    `)).rows[0]?.details || '';
+    assert(latestAudit.includes('Requested XP delta: 50') && latestAudit.includes('Applied XP delta: 50'),
+      `Audit log must record requested and applied delta 50: ${latestAudit}`);
+  });
+
+  await runTest('TEST-XP-ADJ-02', 'XP-ADJ-02: Negative adjustment within balance (100 - 50 -> 50) writes -50 ledger & audit', async () => {
+    await resetStudentBalanceTo(IDS.studentD, 100, 'adj02');
+    const ok = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_adjust_student_xp($1, -50, 'Score correction') AS ok;`, [IDS.studentD]))).rows[0].ok;
+    assert(ok === true, 'Negative adjustment within balance must return true');
+    const st = await getStudentXpState(IDS.studentD);
+    assert(Number(st.points) === 50 && Number(st.ledger_sum) === 50, `Expected 50/50, got ${JSON.stringify(st)}`);
+
+    const latestLedg = (await db.query(`
+      SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
+    `, [IDS.studentD])).rows[0].xp_awarded;
+    assert(Number(latestLedg) === -50, `Ledger entry must record -50, got ${latestLedg}`);
+  });
+
+  await runTest('TEST-XP-ADJ-03', 'XP-ADJ-03: Negative adjustment exceeding balance (100 - 200 -> 0) clamps ledger to -100 & logs requested vs applied', async () => {
+    await resetStudentBalanceTo(IDS.studentD, 100, 'adj03');
+    const ok = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_adjust_student_xp($1, -200, 'Duplicate credit reversal') AS ok;`, [IDS.studentD]))).rows[0].ok;
+    assert(ok === true, 'Floored negative adjustment must return true');
+    const st = await getStudentXpState(IDS.studentD);
+    assert(Number(st.points) === 0 && Number(st.ledger_sum) === 0, `Expected 0/0 after 100 - 200 clamp, got ${JSON.stringify(st)}`);
+
+    const latestLedg = (await db.query(`
+      SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
+    `, [IDS.studentD])).rows[0].xp_awarded;
+    assert(Number(latestLedg) === -100, `Ledger entry must record effective delta -100 (never -200), got ${latestLedg}`);
+
+    const latestAudit = (await db.query(`
+      SELECT details FROM public.admin_audit_logs
+      WHERE action = 'STUDENT_XP_ADJUSTED' AND target_resource LIKE '%${IDS.studentD}%'
+      ORDER BY created_at DESC, id DESC LIMIT 1;
+    `)).rows[0]?.details || '';
+    assert(latestAudit.includes('Requested XP delta: -200') && latestAudit.includes('Applied XP delta: -100'),
+      `Audit log must show Requested -200 vs Applied -100: ${latestAudit}`);
+  });
+
+  await runTest('TEST-XP-ADJ-04', 'XP-ADJ-04: Negative adjustment at zero balance (0 - 500 -> 0) writes applied delta 0 & preserves 0/0 parity', async () => {
+    await resetStudentBalanceTo(IDS.studentD, 0, 'adj04');
+    const ok = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_adjust_student_xp($1, -500, 'Zero balance deduction test') AS ok;`, [IDS.studentD]))).rows[0].ok;
+    assert(ok === true, 'Zero-floor adjustment at 0 balance must return true');
+    const st = await getStudentXpState(IDS.studentD);
+    assert(Number(st.points) === 0 && Number(st.ledger_sum) === 0, `Expected 0/0 after 0 - 500, got ${JSON.stringify(st)}`);
+
+    const latestLedg = (await db.query(`
+      SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
+    `, [IDS.studentD])).rows[0].xp_awarded;
+    assert(Number(latestLedg) === 0, `Ledger entry must record applied delta 0 (never -500), got ${latestLedg}`);
+
+    const latestAudit = (await db.query(`
+      SELECT details FROM public.admin_audit_logs
+      WHERE action = 'STUDENT_XP_ADJUSTED' AND target_resource LIKE '%${IDS.studentD}%'
+      ORDER BY created_at DESC, id DESC LIMIT 1;
+    `)).rows[0]?.details || '';
+    assert(latestAudit.includes('Requested XP delta: -500') && latestAudit.includes('Applied XP delta: 0'),
+      `Audit log must show Requested -500 vs Applied 0: ${latestAudit}`);
+  });
+
+  await runTest('TEST-XP-ADJ-05', 'XP-ADJ-05: Non-student targets (teacher, admin, missing) & non-admin callers (teacher, student, anon) rejected with zero mutations', async () => {
+    const ledgerCountBefore = Number((await db.query(`SELECT COUNT(*)::int AS cnt FROM public.xp_award_ledger;`)).rows[0].cnt);
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.teacherActive}', 50, 'Invalid teacher target');`)),
+      /Only student accounts can receive XP adjustments/i,
+      'Teacher profile target must be rejected'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.adminTarget}', 50, 'Invalid admin target');`)),
+      /Only student accounts can receive XP adjustments/i,
+      'Admin profile target must be rejected'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () => db.query(`SELECT public.admin_adjust_student_xp('00000000-0000-4000-8000-000000000099', 50, 'Missing');`)),
+      /Student profile not found/i,
+      'Nonexistent target must be rejected'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentD}', 50, 'Self credit');`), sessTokA),
+      /Administrative privileges required/i,
+      'Student caller must be rejected'
+    );
+    await expectError(
+      () => asRole(db, 'anon', null, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentD}', 50, 'Anon credit');`)),
+      /permission denied/i,
+      'Anon caller must fail at EXECUTE ACL'
+    );
+    const ledgerCountAfter = Number((await db.query(`SELECT COUNT(*)::int AS cnt FROM public.xp_award_ledger;`)).rows[0].cnt);
+    assert(ledgerCountAfter === ledgerCountBefore, 'Rejected calls must write 0 ledger rows');
+  });
+
+  await runTest('TEST-ACL-01', 'ACL-01: admin_update_user_status and hardened SECURITY DEFINER RPCs revoke PUBLIC/anon EXECUTE while preserving admin authorization', async () => {
+    const targets = [
+      'public.admin_update_user_status(uuid,text,text)',
+      'public.admin_adjust_student_xp(uuid,integer,text)',
+      'public.admin_terminate_session(uuid,text)',
+      'public.admin_update_user_role(uuid,public.user_role_type,text)',
+      'public.create_classroom_session(text,text,text,public.session_game_mode,public.session_difficulty_tier,integer,uuid)',
+    ];
+    for (const sig of targets) {
+      const priv = (await db.query(`
+        SELECT has_function_privilege('public', $1::regprocedure, 'EXECUTE') AS pub_exec,
+               has_function_privilege('anon', $1::regprocedure, 'EXECUTE') AS anon_exec,
+               has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') AS auth_exec;
+      `, [sig])).rows[0];
+      assert(priv.pub_exec === false, `${sig} must NOT grant EXECUTE to PUBLIC`);
+      assert(priv.anon_exec === false, `${sig} must NOT grant EXECUTE to anon`);
+      assert(priv.auth_exec === true, `${sig} must grant EXECUTE to authenticated`);
+    }
+
+    await expectError(
+      () => asRole(db, 'anon', null, () => db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'suspended', 'Anon check');`)),
+      /permission denied/i,
+      'Anon must get permission denied on admin_update_user_status'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () => db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'suspended', 'Non-admin check');`), sessTokA),
+      /Administrative privileges required/i,
+      'Non-admin authenticated user must be denied by is_admin()'
+    );
+    const adminOk = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'suspended', 'ACL authorized admin verification') AS ok;`))).rows[0].ok;
+    assert(adminOk === true, 'Authorized admin must succeed on admin_update_user_status');
+    await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'active', 'Restore studentD after ACL verification');`));
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
