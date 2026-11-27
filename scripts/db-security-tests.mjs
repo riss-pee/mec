@@ -2228,9 +2228,9 @@ async function createMigrationTestDb(upToFile = null) {
 
   // Test 67: MIG-01A: Clean Historical Database - Migration Preflight & Index Creation Succeeds
   await runTest('TEST-MIG-01A', 'MIG-01A: Clean historical database allows migration preflight and creates valid unique index', async () => {
-    const dbClean = await createMigrationTestDb('20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const dbClean = await createMigrationTestDb('20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await dbClean.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
-    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql'), 'utf8');
+    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql'), 'utf8');
     await dbClean.exec(migSql);
 
     // Verify index exists
@@ -2244,7 +2244,7 @@ async function createMigrationTestDb(upToFile = null) {
 
   // Test 68: MIG-01B: Historical Duplicate Database - Preflight Explicitly Aborts with Diagnostics & Zero Data Loss
   await runTest('TEST-MIG-01B', 'MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows', async () => {
-    const dbDup = await createMigrationTestDb('20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const dbDup = await createMigrationTestDb('20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     const dupAttId = 'aaaaaaaa-9999-4999-8999-000000000001';
     const subId1 = 'bbbbbbbb-9999-4999-8999-000000000001';
     const subId2 = 'bbbbbbbb-9999-4999-8999-000000000002';
@@ -2281,7 +2281,7 @@ async function createMigrationTestDb(upToFile = null) {
     // Run the actual migration file from disk! Must throw explicit diagnostic exception
     let thrownError = null;
     try {
-      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql'), 'utf8');
+      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql'), 'utf8');
       await dbDup.exec(migSql);
     } catch (err) {
       thrownError = err;
@@ -2320,7 +2320,7 @@ async function createMigrationTestDb(upToFile = null) {
     `);
 
     // Execute migration reconciliation routine
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2348,7 +2348,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec02-init-2', 'system', 'hist', 200, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2371,7 +2371,7 @@ async function createMigrationTestDb(upToFile = null) {
       VALUES ('${sId}', 'rec03-init', 'system', 'hist', 150, 'activity');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
@@ -2388,7 +2388,7 @@ async function createMigrationTestDb(upToFile = null) {
       DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const adjRows = await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE student_id = '${sId}';`);
@@ -2409,7 +2409,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec05-admin-pos', 'system', 'admin', 100, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origAdmin = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec05-admin-pos';`);
@@ -2432,7 +2432,7 @@ async function createMigrationTestDb(upToFile = null) {
         ('${sId}', 'rec06-admin-neg', 'system', 'admin', -80, 'admin_adjustment');
     `);
 
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
 
     const origNeg = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec06-admin-neg';`);
@@ -2444,7 +2444,7 @@ async function createMigrationTestDb(upToFile = null) {
   await runTest('TEST-REC-07', 'REC-07: Multiple profiles with different discrepancies & reconciliation idempotency', async () => {
     // Re-running migration reconciliation routine must produce 0 additional adjustment rows
     const preCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
-    const migFile = path.join(MIGRATIONS_DIR, '20261126160000_phase_1_1_2_3_9_attempt_issuance_serialization_and_rpc_concurrency.sql');
+    const migFile = path.join(MIGRATIONS_DIR, '20261127000000_phase_1_1_2_3_10_attempt_issuance_lock_order_and_reconciliation.sql');
     await db.exec(fs.readFileSync(migFile, 'utf8'));
     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
@@ -2713,6 +2713,99 @@ async function createMigrationTestDb(upToFile = null) {
     assert(k1 !== k2, 'Different activities must have distinct lock keys');
     assert(k1 !== k3, 'Different students must have distinct lock keys');
     assert(k1 !== k4, 'Solo vs classroom mode must have distinct lock keys');
+  });
+
+  // Phase 1.1.2.3.10 Attempt Issuance Validation, Reconciliation Access & Lock-Order Checks
+  await runTest('TEST-IS-10', 'IS-10: NULL/empty module_id, activity_id, mode, and invalid session ID are rejected fail-closed', async () => {
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    const nullMode = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-solo-1', NULL, NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(nullMode.success === false && /must be either "solo" or "classroom"/i.test(nullMode.error), 'NULL mode must be rejected');
+
+    const nullMod = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt(NULL, 'fraction-solo-1', 'solo', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(nullMod.success === false && /module ID is required/i.test(nullMod.error), 'NULL module ID must be rejected');
+
+    const nullAct = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', NULL, 'solo', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(nullAct.success === false && /activity ID is required/i.test(nullAct.error), 'NULL activity ID must be rejected');
+
+    const emptyAct = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', '   ', 'solo', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(emptyAct.success === false && /activity ID is required/i.test(emptyAct.error), 'Whitespace activity ID must be rejected');
+
+    const nullSessClass = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', NULL) AS res;`), sA.authSid)).rows[0].res;
+    assert(nullSessClass.success === false && /requires an active classroom session ID/i.test(nullSessClass.error), 'NULL classroom session ID must be rejected');
+
+    const invalidSessClass = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '99999999-9999-4999-8999-999999999999') AS res;`), sA.authSid)).rows[0].res;
+    assert(invalidSessClass.success === false && /Classroom session is not active/i.test(invalidSessClass.error), 'Nonexistent classroom session ID must be rejected');
+  });
+
+  await runTest('TEST-IS-11', 'IS-11: run_xp_reconciliation() privilege restriction & authoritative execution', async () => {
+    const pRes = (await db.query(`
+      SELECT
+        has_function_privilege('anon', 'public.run_xp_reconciliation(text)', 'EXECUTE') AS anon_exec,
+        has_function_privilege('authenticated', 'public.run_xp_reconciliation(text)', 'EXECUTE') AS auth_exec,
+        has_function_privilege('service_role', 'public.run_xp_reconciliation(text)', 'EXECUTE') AS svc_exec;
+    `)).rows[0];
+    assert(pRes.anon_exec === false && pRes.auth_exec === false && pRes.svc_exec === true, 'run_xp_reconciliation must be service_role only');
+
+    const svcOut = (await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.run_xp_reconciliation('test-is-11') AS res;`))).rows[0].res;
+    assert(svcOut.success === true, 'run_xp_reconciliation must execute cleanly as service_role');
+  });
+
+  await runTest('TEST-IS-12', 'IS-12: Attempt expiration uses clock_timestamp() after lock acquisition rather than transaction start now()', async () => {
+    await db.exec(`
+      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, attempt_ttl_minutes, eligibility_mode)
+      VALUES ('fraction-is12-ttl', 'fraction-zirna', 'IS12 TTL Test', '1:4', 50, 3, 15, 'solo')
+      ON CONFLICT (id) DO NOTHING;
+    `);
+    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    const res = await asRole(db, 'authenticated', IDS.studentA, async () => {
+      const txStart = (await db.query(`SELECT now() AS t0, pg_sleep(0.08);`)).rows[0].t0;
+      const iss = (await db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-is12-ttl', 'solo', NULL) AS res;`)).rows[0].res;
+      return { txStart, iss };
+    }, sA.authSid);
+
+    assert(res.iss.success === true, 'IS-12 issuance must succeed');
+    const row = (await db.query(`SELECT issued_at, expires_at FROM public.student_activity_attempts WHERE id = '${res.iss.attemptId}';`)).rows[0];
+    const txStartMs = new Date(res.txStart).getTime();
+    const issuedMs = new Date(row.issued_at).getTime();
+    const expiresMs = new Date(row.expires_at).getTime();
+    assert(issuedMs > txStartMs + 50, `issued_at (${issuedMs}) must reflect clock_timestamp() > txStart (${txStartMs}) + 50ms`);
+    assert(Math.round((expiresMs - issuedMs) / 60000) === 15, 'expires_at must be issued_at + attempt_ttl_minutes');
+  });
+
+  await runTest('TEST-IS-13', 'IS-13: issue_learning_attempt() SQL acquires classroom locks before advisory lock and classroom_problems FOR SHARE', async () => {
+    const rawSrc = (await db.query(`
+      SELECT prosrc FROM pg_proc
+      WHERE proname = 'issue_learning_attempt' AND pronamespace = 'public'::regnamespace;
+    `)).rows[0].prosrc;
+    const src = rawSrc.replace(/--.*$/gm, '');
+
+    const idxPrelim = src.indexOf('FROM public.classroom_problems');
+    const idxSessLock = src.indexOf('FROM public.classroom_sessions');
+    const idxPartLock = src.indexOf('FROM public.session_participants');
+    const idxAssignLock = src.indexOf('FROM public.classroom_session_problems');
+    const idxAdvLock = src.indexOf('PERFORM pg_advisory_xact_lock(v_lock_key);');
+    const idxProbShare = src.indexOf('FOR SHARE;', idxAdvLock);
+    const idxAttemptMut = src.indexOf('UPDATE public.student_activity_attempts');
+
+    // Preliminary lookup must NOT contain FOR SHARE before classroom_sessions
+    const prelimSlice = src.slice(idxPrelim, idxSessLock);
+    assert(!/FOR\s+(SHARE|UPDATE)/i.test(prelimSlice), 'Preliminary classroom_problems lookup must be non-locking');
+
+    // Strict ascending lock acquisition order in SQL body
+    assert(idxSessLock > 0 && idxSessLock < idxPartLock, 'classroom_sessions FOR SHARE must precede session_participants FOR SHARE');
+    assert(idxPartLock < idxAssignLock, 'session_participants FOR SHARE must precede classroom_session_problems FOR SHARE');
+    assert(idxAssignLock < idxAdvLock, 'classroom_session_problems FOR SHARE must precede pg_advisory_xact_lock');
+    assert(idxAdvLock < idxProbShare, 'pg_advisory_xact_lock must precede authoritative classroom_problems FOR SHARE');
+    assert(idxProbShare < idxAttemptMut, 'Authoritative classroom_problems FOR SHARE must precede attempt mutations');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
