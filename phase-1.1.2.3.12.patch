@@ -1,0 +1,1659 @@
+diff --git a/PHASE_1_1_2_3_12_LOCK_ORDER_MATRIX.md b/PHASE_1_1_2_3_12_LOCK_ORDER_MATRIX.md
+new file mode 100644
+index 0000000..8a6211b
+--- /dev/null
++++ b/PHASE_1_1_2_3_12_LOCK_ORDER_MATRIX.md
+@@ -0,0 +1,40 @@
++# Zirna STEM Studio — Phase 1.1.2.3.12 Verified Lock-Order & Authorization Matrix
++
++- **Verification Basis:** Direct inspection of `supabase/migrations/20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql`, PostgreSQL `pg_proc`/`pg_policy` introspection, and 30/30 real multi-connection PostgreSQL 16.16 execution (`PG-01`–`PG-18`, `AI-01`–`AI-06`, `AUTH-RC-01`–`AUTH-RC-06`).
++
++---
++
++## 1. Canonical Monotonic Resource Order (Verified Against Actual SQL & Live Execution)
++
++1. **Classroom Context (`submit_classroom_score` uses `FOR UPDATE`; `issue_learning_attempt` uses `FOR SHARE`):**
++   `classroom_sessions` -> `session_participants` -> `teams` -> `classroom_session_problems`
++2. **Per-Round Advisory Issuance Lock (`issue_learning_attempt` classroom/solo & `record_learning_activity` solo):**
++   `pg_advisory_xact_lock(md5(user:activity:session_or_solo:mode))` *(1-arg `bigint`)*
++3. **Activity Definition Lock:**
++   `classroom_problems` (`FOR SHARE`) *(verified acquired **before** `student_activity_attempts` across `issue_learning_attempt`, `submit_classroom_score`, and `record_learning_activity`)*
++4. **Attempt Row Lock (Completion / Scoring):**
++   `student_activity_attempts` (`FOR UPDATE`)
++5. **XP Reconciliation Barrier (`(1001, 1)` two-arg advisory namespace):**
++   - `run_xp_reconciliation()` acquires `pg_advisory_xact_lock(1001, 1)` (Exclusive) **first** before any table lock (`LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE` -> `LOCK TABLE xp_award_ledger IN SHARE ROW EXCLUSIVE MODE`).
++   - `submit_classroom_score()`, `record_learning_activity()`, and `admin_adjust_student_xp()` acquire `pg_advisory_xact_lock_shared(1001, 1)` (Shared) prior to locking `profiles` and ledger mutations.
++6. **Account Authorization Lock:**
++   `profiles` (`FOR SHARE` in `issue_learning_attempt`; `FOR UPDATE` in `submit_classroom_score`, `record_learning_activity`, `admin_adjust_student_xp`, `admin_update_user_status`)
++7. **Bound Session Authorization Lock:**
++   `student_sessions` (`FOR SHARE` on `student_id = v_user_id AND auth_session_id = v_jwt_session_id`, validating `revoked_at IS NULL` and `expires_at > clock_timestamp()`)
++8. **Savepoint Ledger-First Atomic Writes:**
++   `INSERT INTO xp_award_ledger ...` -> `UPDATE student_activity_attempts` -> `UPDATE profiles.points` -> `INSERT learning_activity` (+ classroom score/team/participant stats).
++
++## 2. Verified Function Volatility & ACL Snapshot (PostgreSQL 16.16)
++
++| Function | Volatility | Security Definer | Observed PostgreSQL `proacl` |
++|---|---|---|---|
++| `has_active_student_session(uuid)` | `v` (`VOLATILE`, `clock_timestamp()`) | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `issue_learning_attempt(...)` | `v` | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `submit_classroom_score(...)` | `v` | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `record_learning_activity(...)` | `v` | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `run_xp_reconciliation(text)` | `v` | `true` | `{postgres=X/postgres,service_role=X/postgres}` |
++| `admin_adjust_student_xp(...)` | `v` | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `admin_update_user_status(...)` | `v` | `true` | `{=X/postgres,postgres=X/postgres,authenticated=X/postgres}` *(guarded internally by `IF NOT public.is_admin()`; pre-existing ACL from prior migration)* |
++| `revoke_my_current_student_session()` | `v` | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `revoke_all_my_student_sessions()` | `v` | `true` | `{postgres=X/postgres,authenticated=X/postgres}` |
++| `revoke_student_session(text)` | `v` | `true` | `{postgres=X/postgres,service_role=X/postgres}` |
+diff --git a/PHASE_1_1_2_3_12_PLAYWRIGHT_BASELINE_COMPARISON.md b/PHASE_1_1_2_3_12_PLAYWRIGHT_BASELINE_COMPARISON.md
+new file mode 100644
+index 0000000..e9526b5
+--- /dev/null
++++ b/PHASE_1_1_2_3_12_PLAYWRIGHT_BASELINE_COMPARISON.md
+@@ -0,0 +1,30 @@
++# Zirna STEM Studio — Phase 1.1.2.3.12 Playwright Baseline Comparison (`ver` vs `audit/phase-1`)
++
++- **Shared Test Configuration:** Playwright (`node_modules\.bin\playwright.cmd`), projects `desktop-chrome` (`1280x720`) and `mobile-viewport` (`375x667`), `--workers=2 --timeout=15000 --reporter=list`, Vite dev server at `http://localhost:3000`.
++- **Exact `ver` Commit:** `7e29cf345c688a9bd18b3c0b9be0f8fad3332684` (extracted via `git archive` into isolated `_ver_baseline_tmp`, never modifying `ver`).
++- **`ver` Baseline Log:** `logs/phase_1_1_2_3_12/playwright-ver-baseline.log` — **4 passed, 18 failed (22 total)**
++- **`audit/phase-1` Log:** `logs/phase_1_1_2_3_12/playwright-audit.log` — **36 passed, 6 failed (42 total)**
++
++---
++
++## 1. Per-Test Comparison Table
++
++| Test Case (Desktop & Mobile Projects) | Result on `ver` (`7e29cf3`) | Result on `audit/phase-1` | Root Cause / Details | Classification |
++|---|---|---|---|---|
++| `e2e/suite.spec.ts:4` — `should load the Hub with MEC layout, all 7 modules and branding` (`desktop-chrome`) | **PASS** (`1.3s`) | **PASS** (`1.1s`) | Matches Hub UI on both branches | Shared Passing |
++| `e2e/suite.spec.ts:4` (`mobile-viewport`) | **PASS** (`1.1s`) | **PASS** (`979ms`) | Matches Hub UI on both branches | Shared Passing |
++| `e2e/suite.spec.ts:18` — `should filter modules by category and search keyword` (`desktop-chrome`) | **FAIL** (`1.4s`) | **FAIL** (`1.4s`) | `strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements` (`All Modules7` and `Show All Modules`) | **Pre-existing on `ver`** |
++| `e2e/suite.spec.ts:18` (`mobile-viewport`) | **FAIL** (`1.7s`) | **FAIL** (`2.1s`) | Same strict-mode locator conflict on `All Modules7` vs `Show All Modules` | **Pre-existing on `ver`** |
++| `e2e/suite.spec.ts:35` — `should navigate into a module and return to Hub` (`desktop-chrome`) | **PASS** (`2.5s`) | **PASS** (`1.6s`) | Navigation works cleanly on both branches | Shared Passing |
++| `e2e/suite.spec.ts:35` (`mobile-viewport`) | **PASS** (`2.1s`) | **PASS** (`2.1s`) | Navigation works cleanly on both branches | Shared Passing |
++| `e2e/suite.spec.ts:51` — `should toggle command palette and jump to module` (`desktop-chrome`) | **FAIL** (`6.1s`) | **FAIL** (`5.8s`) | `Locator: getByPlaceholder('Search games, concepts, topics') Timeout 5000ms` — `Control+k` shortcut not bound | **Pre-existing on `ver`** |
++| `e2e/suite.spec.ts:51` (`mobile-viewport`) | **FAIL** (`5.8s`) | **FAIL** (`5.8s`) | Same unbound `Control+k` command-palette shortcut | **Pre-existing on `ver`** |
++| `e2e/screenshot.spec.ts:3` — `capture MEC layout retro screenshots` (`desktop-chrome`) | **FAIL** (`2.4s`) | **FAIL** (`2.2s`) | `EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'` — hardcoded external path outside workspace | **Pre-existing on `ver`** |
++| `e2e/screenshot.spec.ts:3` (`mobile-viewport`) | **FAIL** (`2.1s`) | **FAIL** (`2.1s`) | Same hardcoded external screenshot path `EPERM` | **Pre-existing on `ver`** |
++| `e2e/learning-and-dashboard.spec.ts` (6 tests × 2 projects = 12 runs, `ver` only) | **0 / 12 PASS** (12 fail) | *Not on `audit/phase-1`* (added on `ver` after `d63f022c` merge-base) | `beforeEach` login modal (`Sign In` dialog / `input[type="email"]`) fails on `ver` | **`ver`-only failure** |
++| `e2e/auth-and-roles.spec.ts` (5 tests × 2 projects = **10 runs**) | *Not on `ver`* | **10 / 10 PASS** | Auth portal, guest flow, `#admin/login`, `#classroom`, `#data-deletion` all pass on Desktop & Mobile | Audit suite (**0 failures**) |
++| `e2e/security-verification.spec.ts` (`SEC-01`–`SEC-11` × 2 projects = **22 runs**) | *Not on `ver`* | **22 / 22 PASS** | All 11 security E2E tests pass on Desktop & Mobile | Audit suite (**0 failures**) |
++
++## 2. Conclusion
++
++All **6** Playwright failures reported on `audit/phase-1` (`suite.spec.ts:18`, `suite.spec.ts:51`, and `screenshot.spec.ts:3`, each across `desktop-chrome` and `mobile-viewport`) are empirically proven to reproduce identically on the isolated `ver` baseline (`7e29cf345c688a9bd18b3c0b9be0f8fad3332684`). All **32** security and RBAC Playwright tests added on `audit/phase-1` pass cleanly, with zero regressions introduced by the audit branch.
+diff --git a/PHASE_1_1_2_3_12_POSTGRES_CONCURRENCY_REPORT.md b/PHASE_1_1_2_3_12_POSTGRES_CONCURRENCY_REPORT.md
+new file mode 100644
+index 0000000..ba4b7c2
+--- /dev/null
++++ b/PHASE_1_1_2_3_12_POSTGRES_CONCURRENCY_REPORT.md
+@@ -0,0 +1,47 @@
++# Zirna STEM Studio — Phase 1.1.2.3.12 Real PostgreSQL Concurrency Report
++
++- **Verification Target:** Phase 1.1.2.3.11 remediation on branch `audit/phase-1` (no architectural rewrites; no migration edits required).
++- **Environment Used (Disposable Isolated Container):**
++  - **Container:** `zirna-pg-test` (`postgres:16-alpine`), removed after verification (production untouched; host container `awmpui-care-db` untouched).
++  - **PostgreSQL Version:** `PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit`
++  - **Extensions Installed:** `pgcrypto` `1.3`, `uuid-ossp` `1.1`
++  - **Supabase Shims:** Roles `anon`, `authenticated`, `service_role`; schemas `auth` (`auth.users`, `auth.uid()`, `auth.role()`) and `realtime` (`realtime.messages`, `realtime.topic()`) + PostgREST grants/RLS parity.
++  - **Database URL (Redacted):** `postgresql://postgres:***@127.0.0.1:55432/postgres`
++  - **Test Database Identity:** `postgres`
++  - **Migrations Applied:** All **22 / 22** files in `supabase/migrations/` (`20261113000000` through `20261127010000`) applied chronologically with zero errors (`logs/phase_1_1_2_3_12/pg-bootstrap.log`).
++
++---
++
++## 1. Execution Summary (`npm run test:concurrency:pg`)
++
++Raw log: `logs/phase_1_1_2_3_12/test-concurrency-pg.log` (Backend PIDs: Connection A=`63`, Connection B=`64`, Monitor=`65`).
++
++- **Discovered:** `30`
++- **Executed:** `30`
++- **Passed:** `30`
++- **Failed:** `0`
++- **Skipped:** `0`
++- **Blocked by Environment:** `0`
++
++### Test-by-Test Inventory (All 30 Executed & Passing on Real PostgreSQL 16)
++
++- **Primitive Lock Serialization (`PG-01`–`PG-06`):** `6 / 6` PASS
++- **Authenticated Attempt Issuance (`AI-01`–`AI-06`):** `6 / 6` PASS (`pg_advisory_xact_lock`, `max_attempts`, mode/student/activity isolation)
++- **Authenticated Classroom Scoring vs Contention (`PG-07`–`PG-12`):** `6 / 6` PASS (`update_classroom_session_lifecycle`, assignment removal, `both -> solo` eligibility change, participant removal, duplicate submission, `run_xp_reconciliation`)
++- **Authorization-State Serialization (`AUTH-RC-01`–`AUTH-RC-06`):** `6 / 6` PASS (bidirectional suspension vs issuance on `profiles FOR SHARE` + bidirectional revocation vs issuance on `student_sessions FOR SHARE`, confirming Read Committed re-fetch rejects committed suspension/revocation with zero attempts created)
++- **XP Window Barriers, Authorization & Issue/Completion Alignment (`PG-13`–`PG-18`):** `6 / 6` PASS
++
++---
++
++## 2. Specific Verification & Test Corrections Applied in Phase 1.1.2.3.12
++
++1. **Real-PG Execution Defects Uncovered & Fixed in `scripts/postgres-concurrency-tests.mjs` (Test Harness Only — Production SQL Passed Unmodified):**
++   - **`PG-09` & `PG-10`:** Added missing `UPDATE classroom_session_problems SET max_attempts = 3` before multi-attempt rounds (since `create_classroom_session` initializes `max_attempts = 1`), added strict `att1`/`att2` issuance assertions so NULL attempt IDs cannot mask missing lock waits, and cleaned up FK-referencing `classroom_score_submissions` before deleting `PG-09` test attempts.
++   - **`PG-15`:** Replaced sequential-only solo post-suspension check with **Part 1 (concurrent classroom scoring vs `admin_update_user_status`)**, sequential post-suspension solo rejection check, and **Part 2 (genuine concurrent solo `record_learning_activity()` vs `admin_update_user_status` verified via `waitForBackendLockWait` on `profiles`)**; asserted zero ledger rows, unchanged `profiles.points`, and unmodified `status = 'issued'` (`initial status` corrected from `'active'` to `'issued'`).
++   - **`PG-18`:** Retained both directions of concurrent `record_learning_activity()` vs eligibility update AND added **Part 1A/1B genuine concurrent `issue_learning_attempt('solo')` vs `UPDATE classroom_problems SET eligibility_mode = 'classroom'`** (verifying `pg_locks` wait on `classroom_problems FOR SHARE`, zero leaked attempts upon rejection, and clean reverse lock release).
++2. **Deterministic Trigger Window Verification (`PG-13`, `PG-14`):**
++   - `PG-13` (classroom) and `PG-14` (solo) paused inside `trg_test_xp_window_barrier` / `trg_test_solo_xp_barrier` right after `INSERT INTO xp_award_ledger` and before `UPDATE profiles`, confirmed `run_xp_reconciliation()` entered `pg_locks` wait on `(1001, 1)`, released the barrier, verified reverse reconciliation-first ordering, and confirmed `profiles.points = SUM(xp_award_ledger.xp_awarded)` across all students.
++3. **Post-Suite Database Invariant Checks:**
++   - Confirmed `0` remaining `_test_*` / `barrier` functions or triggers in `pg_proc`/`pg_trigger`.
++   - Confirmed `0` students with `profiles.points != SUM(xp_award_ledger.xp_awarded)`.
++   - Confirmed `has_active_student_session` volatility `v` (`VOLATILE`) and `SECURITY DEFINER`.
+diff --git a/PHASE_1_1_2_3_12_REVIEW_REPORT.md b/PHASE_1_1_2_3_12_REVIEW_REPORT.md
+new file mode 100644
+index 0000000..54c0d33
+--- /dev/null
++++ b/PHASE_1_1_2_3_12_REVIEW_REPORT.md
+@@ -0,0 +1,31 @@
++# Zirna STEM Studio — Phase 1.1.2.3.12 Verification Review Report
++
++- **Branch:** `audit/phase-1`
++- **Starting Branch SHA:** `5519b4d741e83fb7dc40d581286876d7e79958af`
++- **Production Branches Verified Untouched:**
++  - `ver`: `7e29cf345c688a9bd18b3c0b9be0f8fad3332684`
++  - `main`: `74983f7e7a88139c736ab1113595dbc3c5541b98`
++
++---
++
++## 1. Review Findings & Corrections Executed
++
++1. **PostgreSQL 16 Multi-Connection Execution:**
++   - Executed against real `PostgreSQL 16.16` (`postgres:16-alpine` container `zirna-pg-test`, isolated on `127.0.0.1:55432`) with all **22** chronological migrations, `pgcrypto` (`1.3`), `uuid-ossp` (`1.1`), Supabase `auth`/`realtime` shims, and 3 independent TCP connections (`PID A=63, B=64, Mon=65`).
++   - Result: **30 discovered, 30 executed, 30 passed, 0 failed, 0 blocked by environment**.
++2. **Migration Integrity (`20261127010000_phase_1_1_2_3_11_xp_barrier_auth_locks_and_lock_order.sql`):**
++   - Applied cleanly without errors or production-breaking alterations; zero migration SQL edits were necessary under real PostgreSQL execution.
++   - Verified zero test-only triggers/functions left in `pg_proc`/`pg_trigger` and 100% `profiles.points = SUM(xp_award_ledger.xp_awarded)` parity after the full concurrency run.
++3. **Concurrency Test Suite Coverage Repairs (`scripts/postgres-concurrency-tests.mjs`):**
++   - Fixed `PG-09` and `PG-10` second-attempt issuance setup (`classroom_session_problems.max_attempts = 3`, strict attempt-ID assertions, FK-safe cleanup) after real PostgreSQL revealed silent `att2.attemptId = undefined` early-return behavior.
++   - Added genuine **concurrent suspension-vs-solo-completion (`PG-15`)** with `pg_locks` wait proof and zero-XP/zero-attempt-completion assertions, plus genuine **concurrent `issue_learning_attempt()` vs eligibility update (`PG-18`)** in both lock directions.
++4. **Playwright Baseline Proof:**
++   - Empirically verified `ver` (`4/22` pass, same 6 failures across `suite.spec.ts` & `screenshot.spec.ts`) vs `audit/phase-1` (`36/42` pass, **32/32** audit-added security/RBAC tests pass).
++
++---
++
++## 2. Final Verdict
++
++**APPROVED FOR FINAL CONSOLIDATED AUDIT**
++
++*(Branch `audit/phase-1` remains unmerged and unpushed; live production remains completely unmodified. Note: `admin_update_user_status` retains its pre-existing `=X` public execute ACL entry alongside `IF NOT public.is_admin()` runtime enforcement, carried forward unchanged from prior migrations.)*
+diff --git a/PHASE_1_1_2_3_12_SECURITY_TEST_REPORT.md b/PHASE_1_1_2_3_12_SECURITY_TEST_REPORT.md
+new file mode 100644
+index 0000000..3aad859
+--- /dev/null
++++ b/PHASE_1_1_2_3_12_SECURITY_TEST_REPORT.md
+@@ -0,0 +1,19 @@
++# Zirna STEM Studio — Phase 1.1.2.3.12 Final Security & Verification Test Report
++
++- **Branch:** `audit/phase-1`
++- **Production Branches (`ver`, `main`):** Untouched (`ver`: `7e29cf345c688a9bd18b3c0b9be0f8fad3332684`, `main`: `74983f7e7a88139c736ab1113595dbc3c5541b98`)
++
++---
++
++## Complete Verification Matrix
++
++| Suite | Raw Log File | Discovered | Executed | Passed | Failed | Skipped | Blocked | Notes |
++|---|---|---:|---:|---:|---:|---:|---:|---|
++| `npm run test:concurrency:pg` (Real PostgreSQL 16.16) | [`logs/phase_1_1_2_3_12/test-concurrency-pg.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/test-concurrency-pg.log) | **30** | **30** | **30** | **0** | **0** | **0** | `PG-01`–`PG-18`, `AI-01`–`AI-06`, `AUTH-RC-01`–`06` on 3 real TCP connections |
++| `npm run test:security:db` (PGlite Sequential + SQL Audit) | [`logs/phase_1_1_2_3_12/test-security-db.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/test-security-db.log) | 88 | 88 | 88 | 0 | 0 | 0 | Single-connection sequential/SQL checks; tracked separately from PG concurrency |
++| `npm run test:security:edge` | [`logs/phase_1_1_2_3_12/test-security-edge.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/test-security-edge.log) | 8 | 8 | 8 | 0 | 0 | 0 | Edge functions & 7 multiplayer modules |
++| `npm run test:dashboard` | [`logs/phase_1_1_2_3_12/test-dashboard.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/test-dashboard.log) | 7 | 7 | 7 | 0 | 0 | 0 | Authoritative metrics / no-fallback guarantees |
++| `npx tsc --noEmit` | [`logs/phase_1_1_2_3_12/tsc.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/tsc.log) | — | 1 | 1 | 0 | 0 | 0 | Exit code `0` |
++| `npm run build` | [`logs/phase_1_1_2_3_12/build.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/build.log) | — | 1 | 1 | 0 | 0 | 0 | `2254 modules transformed`, built in `14.38s` |
++| Playwright on `audit/phase-1` (`desktop-chrome` + `mobile-viewport`) | [`logs/phase_1_1_2_3_12/playwright-audit.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/playwright-audit.log) | 42 | 42 | 36 | 6 | 0 | 0 | **32/32** audit/security specs pass; all **6** failures pre-existing on `ver` |
++| Playwright on `ver` baseline (`7e29cf3`) | [`logs/phase_1_1_2_3_12/playwright-ver-baseline.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_12/playwright-ver-baseline.log) | 22 | 22 | 4 | 18 | 0 | 0 | Proves all 6 `audit/phase-1` E2E failures pre-exist on `ver` (plus 12 `ver`-only failures) |
+diff --git a/logs/phase_1_1_2_3_12/build.log b/logs/phase_1_1_2_3_12/build.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..1947cfa620746df9f242d5b12a05a8f572a8522b
+GIT binary patch
+literal 5308
+zcmc(j+fy7x6vj{aXq8WS^ku|oV(HGZS1u1JkxN8{B%;P5Skz`%U}0G{d%?hif4chn
+zx@l*27Xs`~l{Gb&?mm6``_4Jt)2ILW`xE=vo>^pv*0Y8sHn5hRTgM7^#aEB72H$-f
+zQW{v(zO{Lat;9V~ueYwgZ3h<gTwKeIx2gS8dt()=+nJ?O7nEbGa@W!4CCW&onp<Ev
+zatP1C6Iqw%IU^1;Xk+@v8U0?*5_&Z5z;Wxq;*g#_YQ0Y1D@CSpA3aI?Mpovkfi9xO
+zkJ-iseae$Mn_!CFcs*n~l$wkc&?j~b;*OotI~_Mc>luuO&hDP)k+Xc4G5YkrLQ5(y
+zY(jZJOP@YP$5|-PGPcv08vQ*zkC8gFHrl4SQd{V&bUlhj3)&P36=$JS`)&+PDj)Fq
+zo*#V?;Zem`*Osp}DXJD+42<dt-cirnS=VT7V39to2Rw_;?%oCkTSN1{t=K!e1nVgy
+zB~CVQ7=M45bqQ@g{xt(e(T-Z_F4koi_cdFb&~rc5nn|Oq6L|MvrzkD(KIWZ(vA}$4
+zVRPA{W+#08ZqKoStbW2<7Wgo0Nl3Z^``K7~J!M;(&@(M-#k*#<*lok@f*7dUE*?+W
+zjr%y1@5_49M-TILU_Gg4TGnlRuN7m+`v^bx;s3&ZBg!{<KIhg-6TBPv`uF`<FS4%W
+z;p?jVSB%b-X<7TVyG7*twXtBU__<DemtkBZ@^9mO-w0p4VLndd>&gv!re(dtO4)V(
+zeNA-N><9QKlyB#n`ui?lSDA_WqwD`W>Z6CTF5!U~U6lzvv$9?#&iCylalT4C@8-g~
+z=GO4~%&VDaUCMDa3%*{n4QBNw-mYWQ?{i|UomO?`d0hgL{@3}fW-04UTW3A{g;?As
+z%JYcuIyTgPwKNf#4~=lK){by|rpy}Qudw7UJEC{?Ctlymg|*hP7_5`?@nNjXZl)~V
+zu*aK~^%k0cWaYl%Pql^5^YHZ&vqh`WWMn>+wU3#}Kj5sa*I@mU{nvZ`RSUU9xYi)8
+zz4JM+R?IBsxSFN8h<0ZetYcMnEF0`kI(Pb89;<-G=Qbgms8Dx?4Zq<%?`HPG2;Q_u
+znit)icT~_KFE8=FX-0Qk&ZqoKxl|JwWh)+)FenmM*lR}omzHhMekG2T^Y!`Gv&$bV
+z;oGlmYm^4ud-gMW8}#?N;U1RgQVQ>wQXfRi_*9vvcJU4LErV4feobAtzT|6;{>n|8
+z_V^m-oNJ$>{Fa`=q|B*DRum-n884g9szn%zE>Gw<NtKmDwCU?-ru05`SdP#-j^!`=
+z|1Mz(Hj#Z+L8;S<BUtvx`ZnRG3?ay5-}31;Z3ElE2FjOO$hMr-)b=#v@nvL``FqcO
+zMe7^;gGh|<Y17$MqplMz3GXhl{xoGA-v)D_&2?$7-2PoQ4r8vPUnd+rP#>V#;}f42
+z^QQ?nof#<eQ<k4f`!V!<YM+^~?KnxrZT9pbavoHzGKikb9dxcTaB<e*tH!(vxviuR
+zX;WP56hzED)`XV8FQ!enbjH$hv8Z?zmI5uB7v5qKZI?*-=uc?VPQL5d4!|wc14=^d
+zV_IiVT^ECzXTm7t4eESt7DaYENu_5<v9qWwKBV6Z?tol5(mAyQ>hz4SEvu}m4X5<f
+zCLr^O<so?^Yg^Az{t^<Myhv*wOBA`(BOp*#rg3HcqT{OgRE9pJF12d`nJm_#eNIh^
+zwlIP=>*ZjJ6)b*251kfev8Ja>iUXfdNy49yc}wezDPl*WD3RCw`IOG?8q{a4n~uCg
+stIn)mkM#QKzY)SIT{xTbtEtxKM^93nLZa~^)<Nx9l}q(AClq4$FT&ILy#N3J
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_12/pg-bootstrap.log b/logs/phase_1_1_2_3_12/pg-bootstrap.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b4f66bd2119d413d0294e8364e482bec0a1a80a
+GIT binary patch
+literal 4178
+zcmcJSOK;Oa6ou~^iT@CF1*ip*zPqA=E|9taA+bS~<+^DTk)|b1ss_Yg2hKOQ6DN(6
+zI&RU(PCT!B?zyj-zklA_mG#xymf2A6Gdr+`U8^_O_k|7Am)j5PssD}I{gDHE71}#%
+zTFZ9rwY|N2np&}~wq=_dnP2(bp4kUWB_*{}J-H+`?4uC0g=c78J>ya|to$^C@QZ!6
+zW3B$GwFB+c4O*c|`Mjp>2qo`EnAxyf+tXK~XUjIEWu|ve`}A$3u?@S_Z?2wot;n?I
+zQggcchOvh5kM+LLNT%NxcBm1?;k6+-+mhA_yu7^k&3-QPRP%?1Zajxtf301{VV4Wd
+zYN;W+BMq_Hl}4{5v#Y*T{~N;84Hkn_XCN1U?AB2GraeEY9gE{5F@K`ImaNs1{AOsI
+z`YKwYeS5(!d60<CN#LOu_6J=md@!Eq-$=b3>FD0Fn$+e*E<2qCP5Ro^Wen|Hnhx&d
+zr_w!@o^5@*r__^)?%on%9twZ-JmkXhjaZDnge@<Eo_);&CHC=Iu%EB2c}rdq5%3EN
+zqHv^L+u>^#Qx^Io#;y?5mpaXNM>`GfbjO=#Er4Cm#KSQ3yY7P!uUSovr+F{)u;@ux
+z9J%hzH-VFDy*<9M7}n49Ue*52eBtfb8y4U{Q6v;kVG++pNthSea-XOteQRR-a_KFh
+z_<zz1&s!`V9`HFdk2$6c)44`(#a!J8*r~uoWFwap&un<9d!t8TtW>#BV;8)GKDS#v
+z8|_v=ws~i#GGw>%E5`|giO{sw<5{yFqP>cU+;;QXJC#MjLT017E@P3{<P_lfs2<+^
+zig>YaTV4b^_!{WIb|3Af5Rm~3+_~m>rttjCS3h`3ks-!4G6XfT$j*zS1pD(41=OXU
+z{@=$GJ#{v-{nYGOr@hubhHbCm5%F@oTf*qR>E{<}sn_tK*y9x87MS*rY5krezQ8+O
+z3Cc1sUIDk;dWJ#>kNLzau(R`BRz()sfEaWiK}Wo;u)^v-jusEqk*EcyOLU-OVQ=tz
+zWsMnaHsYpzJe7a3YW{>*4|A331M|BRq<$`eJ!&qVL3YUOyZ&{=A|Av!g7fLL-^?Q>
+zK3pF%P(A!r>KFL;9>lrK9|{Y!L&o&8SG3>bvLl{TrShT0z8<`kn#R3@+{nq4+)PY3
+zB2Ej`J7S`1v)LtPpn+CrS{);R++Nspbz2k_(oe9<qL_SIMUTR-$m?+KxhbAKpE7>I
+zU*!4aS(7_b%$wX-Vb1*?t^D>=L`5ESb<AZNO>@m%=|~ybPqgub!`+Qr+b>%a2aJ;M
+zxbv)OWKEXjzBy0~;SpErS)a`0v|QYSeSTB1wy7DvHE+?LBk9o<=NsA&|GKWUYcuS6
+I5^kFR0O!`ObpQYW
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_12/playwright-audit.log b/logs/phase_1_1_2_3_12/playwright-audit.log
+new file mode 100644
+index 0000000..3b5a1f5
+--- /dev/null
++++ b/logs/phase_1_1_2_3_12/playwright-audit.log
+@@ -0,0 +1,225 @@
++
++Running 42 tests using 2 workers
++
++  ok  2 [desktop-chrome] › e2e\auth-and-roles.spec.ts:13:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should navigate to dedicated split-screen auth portal and toggle between student and email login (12.5s)
++  ok  1 [desktop-chrome] › e2e\auth-and-roles.spec.ts:27:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should enter as a guest learner and navigate to student dashboard (13.0s)
++  ok  3 [desktop-chrome] › e2e\auth-and-roles.spec.ts:45:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should render administrator login portal with security warning and role boundary (778ms)
++  ok  4 [desktop-chrome] › e2e\auth-and-roles.spec.ts:58:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should load multiplayer classroom arena view and accept session code input (761ms)
++  ok  5 [desktop-chrome] › e2e\auth-and-roles.spec.ts:69:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should access data deletion screen and allow DPDP compliance data purging (823ms)
++  ok  7 [desktop-chrome] › e2e\security-verification.spec.ts:19:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected (1.4s)
++  ok  8 [desktop-chrome] › e2e\security-verification.spec.ts:44:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-02: Missing or whitespace-only credentials must be rejected without server submission (1.2s)
++  x   6 [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.2s)
++  ok  9 [desktop-chrome] › e2e\security-verification.spec.ts:59:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-03: Suspended student accounts must be denied access with an explicit suspension notice (1.1s)
++  ok 10 [desktop-chrome] › e2e\security-verification.spec.ts:85:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-05: Classroom session join rejects nonexistent or invalid session codes (945ms)
++  ok 11 [desktop-chrome] › e2e\security-verification.spec.ts:98:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-06: Newly created classroom session has clean teams with zero synthetic participants (1.1s)
++  ok 12 [desktop-chrome] › e2e\security-verification.spec.ts:74:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-04: Non-admin users cannot access the administrator dashboard workspace (1.2s)
++  ok 13 [desktop-chrome] › e2e\security-verification.spec.ts:134:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-07: Plaintext temporary PIN is never stored in browser active session profile (1.1s)
++  ok 14 [desktop-chrome] › e2e\security-verification.spec.ts:170:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records (754ms)
++  ok 15 [desktop-chrome] › e2e\security-verification.spec.ts:181:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-09: Classroom Realtime broadcast never accepts forged complete session objects (1.1s)
++  ok 16 [desktop-chrome] › e2e\security-verification.spec.ts:197:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent (1.1s)
++  ok 17 [desktop-chrome] › e2e\security-verification.spec.ts:214:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately (1.1s)
++  ok 18 [desktop-chrome] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.1s)
++  ok 20 [desktop-chrome] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (1.6s)
++  x  19 [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.4s)
++  ok 22 [mobile-viewport] › e2e\auth-and-roles.spec.ts:13:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should navigate to dedicated split-screen auth portal and toggle between student and email login (1.1s)
++  ok 23 [mobile-viewport] › e2e\auth-and-roles.spec.ts:27:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should enter as a guest learner and navigate to student dashboard (1.1s)
++  ok 24 [mobile-viewport] › e2e\auth-and-roles.spec.ts:45:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should render administrator login portal with security warning and role boundary (714ms)
++  ok 25 [mobile-viewport] › e2e\auth-and-roles.spec.ts:58:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should load multiplayer classroom arena view and accept session code input (693ms)
++  ok 26 [mobile-viewport] › e2e\auth-and-roles.spec.ts:69:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should access data deletion screen and allow DPDP compliance data purging (717ms)
++  x  21 [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
++  x  27 [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.1s)
++  ok 28 [mobile-viewport] › e2e\security-verification.spec.ts:19:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected (1.9s)
++  ok 29 [mobile-viewport] › e2e\security-verification.spec.ts:59:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-03: Suspended student accounts must be denied access with an explicit suspension notice (1.1s)
++  ok 31 [mobile-viewport] › e2e\security-verification.spec.ts:74:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-04: Non-admin users cannot access the administrator dashboard workspace (676ms)
++  ok 30 [mobile-viewport] › e2e\security-verification.spec.ts:44:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-02: Missing or whitespace-only credentials must be rejected without server submission (1.6s)
++  ok 32 [mobile-viewport] › e2e\security-verification.spec.ts:85:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-05: Classroom session join rejects nonexistent or invalid session codes (876ms)
++  ok 33 [mobile-viewport] › e2e\security-verification.spec.ts:98:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-06: Newly created classroom session has clean teams with zero synthetic participants (969ms)
++  ok 34 [mobile-viewport] › e2e\security-verification.spec.ts:134:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-07: Plaintext temporary PIN is never stored in browser active session profile (929ms)
++  ok 35 [mobile-viewport] › e2e\security-verification.spec.ts:170:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records (725ms)
++  ok 36 [mobile-viewport] › e2e\security-verification.spec.ts:181:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-09: Classroom Realtime broadcast never accepts forged complete session objects (1.0s)
++  ok 37 [mobile-viewport] › e2e\security-verification.spec.ts:197:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent (1.1s)
++  ok 38 [mobile-viewport] › e2e\security-verification.spec.ts:214:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately (987ms)
++  ok 39 [mobile-viewport] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (979ms)
++  ok 41 [mobile-viewport] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (2.1s)
++  x  40 [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (2.1s)
++  x  42 [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
++
++
++  1) [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
++
++    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
++
++       9 |   
++      10 |   // Full page screenshot of the entire MEC layout
++    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
++         |   ^
++      12 |
++      13 |   // Above the fold hero screenshot
++      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\screenshot.spec.ts:11:3
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\error-context.md
++
++  2) [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++
++    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
++        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
++        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
++
++    Call log:
++      - waiting for getByRole('button', { name: /All Modules/i })
++
++
++      25 |
++      26 |     // Switch back to All Modules before searching
++    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
++         |                                                              ^
++      28 |
++      29 |     // Search filter for optics
++      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:27:62
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\error-context.md
++
++  3) [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByPlaceholder('Search games, concepts, topics')
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
++      - waiting for getByPlaceholder('Search games, concepts, topics')
++
++
++      57 |     // Search for abacus
++      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
++    > 59 |     await expect(searchInput).toBeVisible();
++         |                               ^
++      60 |     await searchInput.fill('abacus');
++      61 |
++      62 |     // Click abacus result inside command palette modal
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:59:31
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\error-context.md
++
++  4) [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ─────────
++
++    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
++
++       9 |   
++      10 |   // Full page screenshot of the entire MEC layout
++    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
++         |   ^
++      12 |
++      13 |   // Above the fold hero screenshot
++      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\screenshot.spec.ts:11:3
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\error-context.md
++
++  5) [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++
++    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
++        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
++        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
++
++    Call log:
++      - waiting for getByRole('button', { name: /All Modules/i })
++
++
++      25 |
++      26 |     // Switch back to All Modules before searching
++    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
++         |                                                              ^
++      28 |
++      29 |     // Search filter for optics
++      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:27:62
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\error-context.md
++
++  6) [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByPlaceholder('Search games, concepts, topics')
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
++      - waiting for getByPlaceholder('Search games, concepts, topics')
++
++
++      57 |     // Search for abacus
++      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
++    > 59 |     await expect(searchInput).toBeVisible();
++         |                               ^
++      60 |     await searchInput.fill('abacus');
++      61 |
++      62 |     // Click abacus result inside command palette modal
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:59:31
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\error-context.md
++
++  6 failed
++    [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ───────────
++    [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++    [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++    [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
++    [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++    [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++  36 passed (52.1s)
+diff --git a/logs/phase_1_1_2_3_12/playwright-ver-baseline.log b/logs/phase_1_1_2_3_12/playwright-ver-baseline.log
+new file mode 100644
+index 0000000..a1d3c6b
+--- /dev/null
++++ b/logs/phase_1_1_2_3_12/playwright-ver-baseline.log
+@@ -0,0 +1,653 @@
++
++Running 22 tests using 2 workers
++
++  x   1 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories (15.7s)
++  x   2 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview (15.7s)
++  x   4 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section (16.2s)
++  x   3 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section (16.2s)
++  x   6 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load (16.1s)
++  x   5 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section (16.1s)
++  ok  8 [desktop-chrome] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.3s)
++  x   7 [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.4s)
++  x   9 [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.4s)
++  ok 10 [desktop-chrome] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (2.5s)
++  x  11 [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (6.1s)
++  x  12 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview (6.7s)
++  x  13 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories (6.7s)
++  x  14 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section (15.7s)
++  x  15 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section (15.8s)
++  x  16 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section (15.7s)
++  x  17 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load (15.8s)
++  x  18 [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.1s)
++  ok 19 [mobile-viewport] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.1s)
++  ok 20 [mobile-viewport] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (2.1s)
++  x  21 [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.7s)
++  x  22 [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
++
++
++  1) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++      2 |
++      3 | test.describe('ZIRNA STEM STUDIO — Student Learning & Achievements Screens', () => {
++    > 4 |   test.beforeEach(async ({ page }) => {
++        |        ^
++      5 |     // Navigate to homepage
++      6 |     await page.goto('/');
++      7 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:4:8
++
++    Error: page.goto: Test timeout of 15000ms exceeded.
++    Call log:
++      - navigating to "http://localhost:3000/", waiting until "load"
++
++
++      4 |   test.beforeEach(async ({ page }) => {
++      5 |     // Navigate to homepage
++    > 6 |     await page.goto('/');
++        |                ^
++      7 |
++      8 |     // Sign in as student using 1-click demo credentials
++      9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:6:16
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-desktop-chrome\error-context.md
++
++  2) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++      2 |
++      3 | test.describe('ZIRNA STEM STUDIO — Student Learning & Achievements Screens', () => {
++    > 4 |   test.beforeEach(async ({ page }) => {
++        |        ^
++      5 |     // Navigate to homepage
++      6 |     await page.goto('/');
++      7 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:4:8
++
++    Error: page.goto: Test timeout of 15000ms exceeded.
++    Call log:
++      - navigating to "http://localhost:3000/", waiting until "load"
++
++
++      4 |   test.beforeEach(async ({ page }) => {
++      5 |     // Navigate to homepage
++    > 6 |     await page.goto('/');
++        |                ^
++      7 |
++      8 |     // Sign in as student using 1-click demo credentials
++      9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:6:16
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-desktop-chrome\error-context.md
++
++  3) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-desktop-chrome\error-context.md
++
++  4) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-desktop-chrome\error-context.md
++
++  5) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-desktop-chrome\error-context.md
++
++  6) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-desktop-chrome\error-context.md
++
++  7) [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
++
++    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
++
++       9 |   
++      10 |   // Full page screenshot of the entire MEC layout
++    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
++         |   ^
++      12 |
++      13 |   // Above the fold hero screenshot
++      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\screenshot.spec.ts:11:3
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\error-context.md
++
++  8) [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++
++    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
++        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
++        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
++
++    Call log:
++      - waiting for getByRole('button', { name: /All Modules/i })
++
++
++      25 |
++      26 |     // Switch back to All Modules before searching
++    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
++         |                                                              ^
++      28 |
++      29 |     // Search filter for optics
++      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:27:62
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\error-context.md
++
++  9) [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByPlaceholder('Search games, concepts, topics')
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
++      - waiting for getByPlaceholder('Search games, concepts, topics')
++
++
++      57 |     // Search for abacus
++      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
++    > 59 |     await expect(searchInput).toBeVisible();
++         |                               ^
++      60 |     await searchInput.fill('abacus');
++      61 |
++      62 |     // Click abacus result inside command palette modal
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:59:31
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\error-context.md
++
++  10) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0')) with timeout 5000ms
++      - waiting for getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
++
++
++       8 |     // Sign in as student using 1-click demo credentials
++       9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
++    > 10 |     await expect(page.getByRole('dialog', { name: /auth/i }).or(page.locator('.fixed.inset-0'))).toBeVisible();
++         |                                                                                                  ^
++      11 |
++      12 |     // Fill student demo login
++      13 |     const fillStudentBtn = page.getByRole('button', { name: /Fill Student/i });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:10:98
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-mobile-viewport\error-context.md
++
++  11) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0')) with timeout 5000ms
++      - waiting for getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
++
++
++       8 |     // Sign in as student using 1-click demo credentials
++       9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
++    > 10 |     await expect(page.getByRole('dialog', { name: /auth/i }).or(page.locator('.fixed.inset-0'))).toBeVisible();
++         |                                                                                                  ^
++      11 |
++      12 |     // Fill student demo login
++      13 |     const fillStudentBtn = page.getByRole('button', { name: /Fill Student/i });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:10:98
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-mobile-viewport\error-context.md
++
++  12) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-mobile-viewport\error-context.md
++
++  13) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-mobile-viewport\error-context.md
++
++  14) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-mobile-viewport\error-context.md
++
++  15) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
++
++    Test timeout of 15000ms exceeded while running "beforeEach" hook.
++
++       95 |
++       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
++    >  97 |   test.beforeEach(async ({ page }) => {
++          |        ^
++       98 |     await page.goto('/');
++       99 |
++      100 |     // Sign in as teacher
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
++
++    Error: locator.fill: Test timeout of 15000ms exceeded.
++    Call log:
++      - waiting for locator('input[type="email"]')
++
++
++      105 |       await fillTeacherBtn.click();
++      106 |     } else {
++    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
++          |                                                 ^
++      108 |       await page.locator('input[type="password"]').fill('teacher123');
++      109 |     }
++      110 |
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-mobile-viewport\error-context.md
++
++  16) [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ────────
++
++    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
++
++       9 |   
++      10 |   // Full page screenshot of the entire MEC layout
++    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
++         |   ^
++      12 |
++      13 |   // Above the fold hero screenshot
++      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\screenshot.spec.ts:11:3
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\error-context.md
++
++  17) [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++
++    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
++        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
++        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
++
++    Call log:
++      - waiting for getByRole('button', { name: /All Modules/i })
++
++
++      25 |
++      26 |     // Switch back to All Modules before searching
++    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
++         |                                                              ^
++      28 |
++      29 |     // Search filter for optics
++      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:27:62
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\error-context.md
++
++  18) [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByPlaceholder('Search games, concepts, topics')
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
++      - waiting for getByPlaceholder('Search games, concepts, topics')
++
++
++      57 |     // Search for abacus
++      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
++    > 59 |     await expect(searchInput).toBeVisible();
++         |                               ^
++      60 |     await searchInput.fill('abacus');
++      61 |
++      62 |     // Click abacus result inside command palette modal
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:59:31
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\error-context.md
++
++  18 failed
++    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
++    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
++    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
++    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
++    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
++    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
++    [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ───────────
++    [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++    [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
++    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
++    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
++    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
++    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
++    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
++    [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
++    [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++    [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++  4 passed (2.1m)
+diff --git a/logs/phase_1_1_2_3_12/test-concurrency-pg.log b/logs/phase_1_1_2_3_12/test-concurrency-pg.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..06ed92d646b53cf7c450f8653af465418b37fbf8
+GIT binary patch
+literal 9804
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_12/test-dashboard.log b/logs/phase_1_1_2_3_12/test-dashboard.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..574bcf532d115e3b82b5d0d12170fc3138deb14e
+GIT binary patch
+literal 1872
+zcmb`IOK%fF5QO`T#El;?$AEA!2_{mcAS@CIBnS~E96%iG^&?K!Udy}KB0nCeuV+UK
+zc{n*BYwUUS^i)@Mw}1b7Xb<d_1smJa`j%N`Q!8w4ExXigsaaq1(tc=F*~ng7+qUhw
+zMq9VoDfPW?L)n#fW&_>s>)z0k=ec%<vI{!TbTYMtZj|=yhC3}=$r78fMkY@Up7d6!
+zw`X=P54^xQ@K3O>_Rc=pv32!U&pz9ceW+)rcBr$DT0IKEPJ|P*U?LL6j>fJ=M|+3Y
+zVhQ%;7F@iPxCu3qge%C`H@()CP0zl&XXbCkXj`xDYp1K*mGBfEbyY_U3qi4**c<)A
+zex?sxms+n~i!;qG9aW*(N;h-aVH3pcRKE-D^zEnbG?rV^w9uPD)^k?|uIIWr)E+p<
+z2E64`lbpD)$IkQScy>IVgc%i=wKteX@gUupp>L-3sb?3+r;c=>Z{j}Cz=~*sPC-db
+zh1PgU_!qKaXQUnCAqui|>gaE02kl|3$uwd|wapRkdW6TiS4jhyy3h?UoNF|-6Ojb*
+z4+E1LWhv!(aV30c8T3tlXHq|i>0GvOjo$x*ubb5Um;bvXe&G@Kgpzy!bBu|MN$Wy$
+z_=i)vNFkN4+Hr=Dq%a)<Z)9E6A!hkNUeK?S_S8GNuf-1vH}ybv@_y_9n>Fir1n*@(
+zbHCANNA=fotZVsAeGg?S)k|<KCi=}34Lru|in(_;;<0W~MY;Tqg`J3C9)ENmDvO9F
+zzE{aQ@_V0nUV1!7HBU2nOFZEdUa0|m!+3fZwz1`eC^AQYbzaAdHlrFDtj8Lmx}uln
+zoh{k1yREM9<Q`SC=ZLBGs}+alvE#wb^_~UhmiFU63pqtUqju<*xlX7j;)!v=MBj6!
+z5buB2KfWg#WNGTo^zE6mvJ?mO;ysOpzeWWP?WxxM%cXpaxwEBzmZVs`6}uyT{{W29
+BJfZ*q
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_12/test-security-db.log b/logs/phase_1_1_2_3_12/test-security-db.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..80a505f4777eee87e46bf339b828983687edb9ba
+GIT binary patch
+literal 22754
+zcmdU%ZBrfBm4*BBROMTK!2ObxTr)%#wq-kS6(r<{3RV~)XQq-$Q3wzwmVkg{N&fMf
+zS<hK)_Bq{s>Au);B}F0K?%VhDep!3%m(!R3`^QhZ|LA_(ExH%oMYrD_bg#RU?yNiQ
+z*1GTX>O!yf_4=}Vqodc|QTMy<!|oT|J^g;DPjTi_|Nc_{9_iC>^a-weuQP|;^Db6D
+z)tZO8Vxj8}$~EV@>ax3Au44W6(`(l&U+PY;y1(fP*5da!<!90Tx!dZVc2Bwut-9Mi
+z>mGGqUcLIN+tho1)X`5Di*Bd;S~_rtMUflX*NYAdU3DqRUg~``In))K-2?r*+mmOZ
+z^{pxIg)J6WvV>$$v=;09QY)Ny$3@fkdi7f87v29z(%mBCQTMJ~cdEPF+6&p4&n{%M
+zH+p?2nJmwVj?m%vI%5y~O2;pC^}ep+-D4eNTkd=zTXF70E91$7^4V?K8F_ZQ|L(SR
+z1`niMm$J`^J_iQQ^v<Guy0r>xv*ItVy|AGb&n3ruU2PfGWz|^Yt)#n<RBKxCv|P0)
+zk{#<Twzk&zmLKf5&`+#+Qgp|P>q6OjcVB+v=OZ2E&z|(abC>$L(0$Hyhduqi(OK?*
+zbo-JItL*938=d`Hcf0KVu6I_s=e_H@vd&@A<Wy_=4zI85=DY7p-+kHoNLL-{H8xxQ
+zj_B>5J$?GMWXHp-#$D0&+u|kL(H=lHki-A@##il2SM0os4C~z|*Y`&XWQh1YDo3qE
+z;0d%^!V}&9w)d<pP1J%RR%P|p_V^S0W0BDNLeT?<-A3Em;$yf9{174B)hPZ}lHn0B
+zMl9ni<UP>8w~-<d&Z@y%d%}MHrZ3F2d*!;Yl(BG|dw+cG^YMGHONM{ey%TTC?~M(d
+zJIrjLY)qmT^20mX|8}UqKf?-P37E$bm>6{2!E;D(DGBiisNkGEb{p?}Izz6HuIw=;
+z*E`|KQewTmB404%ZRGiEraboAkf)>8fXAp8Zn7ZpcqUs?UED6NKA$Nqo+UeD8L}s`
+zA(`u<l=YS5ftgZj>Kbzc*$||X`C3kRzcMF~`63g*!(*I)%y^z(uuuMRWV8|mOSVk*
+z-4&A|tuyNFE$uuV^4=`%$GV#_=}L!;d7*RgDw#a2Un8T|?)yg-($=hhlWjkdWUnP3
+zHoVloStr}pV;Q55h_F8xHafr;ILnG?)ks8#shkn`xGx=C<AYmE;0ziZ*2Y<l?R_DO
+zPvMughP#c#b21HR{`6W-cNSQV+zKXOgoExIy`p*rJ5&n?I;s&fl$VTQZD5_-NIxf6
+zA^m5QQr?7wwEj`4^;`#0SNsrBIw#Aa!{_=1o#d}qVjtL$DhDnG&z6U(fZRqboTzV1
+zJf{{H`t(7O9j58~b5%cNHgtV@Q|!W^bF@fA!Q<H5eB_$?CSTn~`sDSSd6K>-n3C%D
+zqF6d)b5E1ea9K39#AEu@lF|V^DwPu6pek@5w{u;04*TU@S*7ms7u}z(d=EDtRG!a{
+zx$g3!>-vj2TDsxg?yu_d=-uhy*W{^trF-6xEa2q5P<JNjE_GG#siz2URO=JnS?joO
+zUC2I1nin7^s6D*y^p@Xqz1(wG*Jqzamkh$AFW>K?r=_<)E7oFy!3>1%o@?pgzb^Lh
+zWMp3wPHX(pjJvzuI1vlK*S*dp3sZsGBGe}PItQa0t4tH<Q=Tg-vDsI$`KGLnwWp=}
+zcx9>j7C6_vFC>98IY-pN_Kz!*IllR%$gwHUL`?>}EXTl>bi^yI_YOxs-+J+m<Rs={
+zIZtt%X+D@?tNTU9ohACVlE9osF1APyE=LmVnkb+4+^0pFje^HEf`}uSV`v{L8n~SM
+zfN$9RTj^s<&+(+^b4+oT$Ju8^vWJ@5Z3%^2-9w>qyNdcJ<&NAL|3;na9xp9G24Yh8
+zT>ry#=B@wI8Q3YWW1h6oT4?k@zi>rNwOsM=8KRbX8cg9DbWM_N>f8%S@KQgXDSR^n
+z2cH-Hm=9jchSVw`3R$ruHa0s9?N7ww8)Ks7p&iNdMDI>{o{YlG?AgS<Vlsq1YzI#S
+zkrbJUSTsk<m<TeHM8<kj+Rmls$Y*YUEPa08J+Az|RV;-(k%gGBGM7yD0=G=Gj9zTX
+zk@4zWLEq*ztOeeETds<{h8;N@nGuaShMDjZvDx>WBZC}-W#(w<Y(i!|mpoX_Yqwr)
+zqZ(Vomf)U$>->dWXirpJ$ZB{EPfg>&ndOP>#5_MImqYx)QD7Y@V!pXhobD(_FFPjA
+z*v50NdL>KycfFUI24?D&@RhR=IQQMMN}Sfj*=R%eamQjG9&4>W(?6GG+APS7n&>~(
+z)mV^NwBIwUdg2TgK$z$0$m?sT<#U#*k!{;Q)f!k9Tr&^GrrY8v*eg(o4xlUe&QpZ%
+zij=nd^I|hN8SU=sU+jr}u_RG*Glo}<RJvlAWQ?he?hW0U9PX&7?G=myd(z!{W|LXp
+zD1Kk!j=Ao!uERR!{9|2D92`okHZmOn)Dm<+iKm<iw4KM4&(^Oh&Dv*1S(}Bxjd|Hw
+z&=_i?6c4_V+%K>A5>FHJTZ$h?&w<`qD;A@obZzRqwI<!qbuH5c*vE(?;+&bxg25u2
+zvboXoMyq{OB%9XMSgbX*7atUvVLz;zd5XOt^8r0}#_6K_x!ysRH8GTH;K*&Sbna`N
+zW9Pw|xsITFjjRF>ExJ3>(pL~+X_a=DYr5`Q@9eKJltxWm*8?yon1#jA)p^j>@hiOt
+z-ZHDK$)n8p*iGuQa#j!629LQnhLwnOriNewYXz@<s@L_3)0u=_n46<;SNB=ovDBS_
+zIWYMSMy%^!bdQ)y76grG2rgkpyl1Nsb=YN&7OsxRykrz^YArBDzlH~}p%LT!jWxLw
+zNTXJ>1UX?x-v3pkwN)HvBd@#iVpXsh`*N%o^#!XVL!Ec0<I0uxm}bV`hVD?KgX)Al
+z8WES0a|RY%D^kQ<p7)6qcS~ubwkB~baczy>mh<mQx4Is=TOpOtQJ2CebNsoyinl+9
+z^#*r9Lm16Ij;P2QfeFo_>~9XF=C85s2?(s1pYZGWM0%B)FEIm3qq1Lg|5;XuDq`Bh
+zuIR@+Y+bjtIvI?ar0cZ0|A_j@*!ou5!`N^SPg^kMHb#l8yIRH5oM1~cudfdzJ9{z*
+zaK&PL5EJY<I5G|<D?|FOoVAQ;=Stl*Eb-`_5TtE)LW0v^Nasgp9`P&!-4~vwUahl8
+zXv1DTUgnyGKJ`wkQ!zweGUcDPdmPilUfR{#=@;?<IRKqJwL-5pQj^EYSLF70WwKUZ
+z1!w$5zxTQi^e;Q|)F@z&>YR6vrOjFCAJLDqR7HM1fptI9C+F&DO_uBUu;2;i!1_^z
+z!5OU&EE!cyS_I@K)59cf^x<WAlj@WHi;4SrQ=j=M4E6?2%eAoClx9167A8?xS10!*
+z0lBk2XZ`5_n6bG=w#-pG_Va>k=U2shJn!PJ0L_sO4B{W#qxHXI&XWVUm+Wr4w$b=p
+z?@<9$t&&Y#<4@_$b4scAFvgsviKy0d;nRqoI$y<mXF`}cAwL^Ejr%fY957JcWf-^9
+zSs-)>RMs{MS%%p2JJd8!B?S^NwRCqrWR~Q}K3Z$dv3%<z-({{BoT=wVPin9$f7i7a
+zGFc<rH>Dq+o+0-SsfTOfP2rqQk{a|tcW7~4*QdTa^=<BD;+buE<*jsq$LyKD^=ocy
+zyVw_6js7}j;O*V#qsn#f7m~i7zeWAmvg&efep}@5oV;bb<)5KKTWCu3mF%!R$zYFk
+zO-AwqSq|N!b0C8IsK&ycLVC}j&L`$8&tbt3l0>Yx2uGV~d|Nh0=v>)```AMaQNhlY
+z5)Sje1fPnzw|6l6PwwR`e6DVe-DkoacA{#?%$M;8OXHWoPi_AfdIzk-A^m4mhMM>5
+zch|MlE6yUVmueo2zG5yn*>{fVRrMR!BsHz|Z}InI>z8p(H_0S`dI@Wip<u^j`IK6O
+z{7vj^6+h!KJZ*k*-j6<>o)H}2?}+2bfVp4jPcqM@W?`=8Co%jaQszeULCw?1Hige!
+zP0o@RzLK1E#U3~h`EzHHh<7JTEo|;^=T3*fj3zKlHIiLTu!JoUy*b?yl2hx##Qlu3
+ziY7+lwpOaU9q^uc!rcy&O`a`wbh}&c&w$K=^Z6isO1<T2XN}ygYrI69t)iPz*q=f~
+zhw7OFcC@xUhl=%?QsP&TMDN<~i((2s9*wp1)N8l#&13CSCCVO`Rge~s&^yv|v>CW&
+zx#)ekBA6<6x{RQgCF0ubAA4`@x=7#uEFK874s9?uf?{?=w@kl6@7Ct>anAJ)9$qs$
+zgSg!*A9}ARqs}az(+PaaBn2OHx0pCZTyb3Q{|Da$Hrv=l^0%`Y!xN=leFi2(va!ng
+z-&H$Ljy8n2dMcLM#M}#S{ZU?U1=U{dNmBU4^=n+`u7-T!X(i{)r|IovMSnY>t-@E~
+z4bO()#AIT+!4rMI;Em2AKbW-_Pt}=`ZQu#?dnnJ==OP=l=y9*=?iF@VCS~20?`vGf
+z+>lSiWNco{#V&HI7wdpUBEy+7c>`^BBpbb_r^2-)$Qk*m)s2dfxjXN(zNZdmuh+5_
+z9lM{B`k7u~AFiOknKR+4d+dirI`fBfdrbASOCHlFYl`+$%&m+vI*HekhiaqGO!a3#
+zT~;HWkTJ>R(>%3<{;TA!XUz=ZnLbU=hb5`Z>B4yBnu$)ewJMV+&M>iRr;+3jBy#RB
+zQ{s2#S|EVP%1S;bNcLjRpKXnZ11guf==0>!6%^0DIaa<e|1abr*nFX<6VV-RjeT?`
+zk1zCN{kX<h!wwh9?%w@ty*pPMcVD4R%&=NU!?MAAS?PFMWx2S5nbo-Msfss?)X3gP
+zQmz>JX_?-0b&9<;YFwT^j`(LUkGj<rd+-?uPqvR|Yg#6#S+15JefrgMKihs^ZCu%g
+zhkRsiuAfm|W_u)zO3!l-B=!t^SbdqVGiUXyeCD3nT@zhXK6$K3T3rLyM_-5s{7lDq
+zZRpI1y_Ye&GnePuXc{%~eZ9t~=0H4z2Z<IcNv>pi>p6J;dAcc$o;JNxdqf47oP%`k
+z7vmX&kQ8<vB8Lb@LbTvn0oJm&h<)dqJJQ44VAe|%XaC&Zb$WsyIym~<qm3(l>bbdN
+znC#)~#0&+=LB^O~{fMCkarfnUygA<3%Z%2>)m*PQ+Cv8)ZIrw~Hlgn(YmfKU_zM=M
+zV<OwTv&v~iUyoteFpQ|%Y2hdjErJ1-&2ya%Z}tJ!ZELeuvSbPH#nV{JrowYQ;jT4w
+zh#q$Mlx)kt&TZuXck+Oxc3pZb-@tObM{JYpK^tsEc5+YYs2|TMaJsV;Yj6~u<&;j3
+zRHd86HcB?>AMX_FwsM-YvZgk=koy}+-N({c%|g#g=BK&=kKT>MUfB=BFJ3Y7&YTKj
+zzP=B7`o=Lkp;QGaizCP13uj(Q4bx7?9pSkHl$r5n&ElCWA`}0b7qjvvpMn1DdL4&!
+zrl2CCo{BT-w9FNJ$IAPMQH4%twJ*yPqBSChXC4-WAv3j|YmRpI5!E%53AjIGq8|s@
+zNZ)>!X*?pLdx@Dq#6b2Aets|dzB<OHkWlMo-w)4>p?^9`{rnhAb9!9|^tph#F`lzy
+zO3qXj%d~Mp4h+Uf8#qSTD>jQbyMhx|Nc0$w;~oMn_+rXRPxXz3dZOAt#zM=xPyV_^
+zTW`V!bW3*%ril~c4B5d*K7|sUv$=)58qaV1y6pV>+k>7l%&7xHi>L(J<89qPCkY`V
+z(mS%3b=TA^{pTp>Y4O{l#oE=k{a4o`s)5kM$A6YI_yf7e=464)?8I8{z{Yh&>iWgi
+z!iOthC9-@-=i}H3bN%677sMWwsf}}eN=BuEb?K)g?)keXWA<GI$C155HXlD4bWd1t
+zh)<X+{>FzTy9vE$*N@TZJ&cSo&tUt<Ls`dB_~Xjz`Dx1P<1Y&X661c3qaRUNDDykd
+zP4@e4&QZ~UO)59f!OV5^I(^L2Wn}KYT_?1y8R*0A4^@9Rb|&f*vag@R54=!kIyV}>
+z@$FdHjQ6;X4i1F-`L#BKhfX|=J#Wt=GG$g<d|z}}$MbZb`>W}>(3a-*+2OWFQ~h9@
+z$NJe1?UB^pg!|Drrf^_lC^?Z|&ojvN?J85bEHrQqXpiP~ga67}IRk`NaRk1+kKw3r
+z7m6+WyJpKeN6%8nd^F_`S7X#P@e}~DY-~q_PBV9C<Q&o-?FvKvZw(Pw_0vK93=V2q
+zygAFE%@2n$XO)mPat?iJK8f0wlsc}SvHUoaI>&^hk#XQ!?_JwE{aCXFu{3+JSd_k&
+ztMIJ%_!DEU?)uS7Wn0gvV&~ybH7RzTI_!mA15a0ep_j8!djyBIQz<6$EvomV3l%Go
+zPw$6r&P7?Fw%m;uWBQIQT-UU#&PToX?LuxJeW^9EHNB;G9$L#XF(CJQavHr~SQiFx
+z=E7@3zj~($kJalW7SWcc%%<y@klMR-?a@xL=h_Gl4J8VB7o`XA)1>wsePA$&C!eq#
+zy*aDIEFrom5bb^nAI{Bxu`6f!<0y8Nc)A}9d-_)IJ9)pJE-mB0{d&F=-0G{m=YzC$
+zf7@pT?>NN1U7a@_sqyWv_L-h}xiNNqLRaqr@$D%7LXH1sOw=aWu)iO9r#z1h<9a4Z
+zcj1X6pMo2B$C<}95*1uLeeW3peE~joPYA2flkn_`{W({YI?FQ&VXtIEt59{>W9BS>
+zQ?$krImPuQRfuDSzd_??jM0K!hI93>JblhzG+|BHA+EO1$7(|N4DpmE`xewdbVR%Z
+zlLlIBAK#7XfP1&M<*svW5LEzmT<jM`eDPgA`~#Ber)g>nS;P3-g-B+d?9K5iEo=b0
+z^y{TVd6oO)Y2rAp#a^-F*?$%=zFQIVbJqPr_4!l%zpLleH}vY!WN*5m=SrV7-+XS*
+zFp(f1^qKpEf*X2HcT;;p;<=8%3l=n1_-iHh6dCdI3K>+mQJo|kVY{dT(4~!U&V(&)
+zW@<PiC-_n2;n9ecnpMW?>F5NUuct6o+bg0eZOWwaCJWYD^S6xnOF``}-|%}!t!0eG
+ze=VD^kCz?N@Q4T?zF<8w#GR}8+`aN04u5|o{M}ZnAYrZieOU8uK1buY&3RQu5phLT
+z#r@(rOP+M$JQ>gR4fTtk=>lusr}U0wet*l~^`Gjmr!d2}{{K{2sDHdF7lCMy<PLUT
+zZwzkgNLZyq4u-dl($2$Zn#WRoMuao6R~bIb*#Fx}H9Mp<%W%_Qy^SZ=pm>ljD!;2k
+ip8QNdOlrKB32v|;)3>NDjHNr`)OczoKIfX8b^jm8?*yO#
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_12/test-security-edge.log b/logs/phase_1_1_2_3_12/test-security-edge.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d3ae29313070b1551d80973e230b3e16d3b829d
+GIT binary patch
+literal 2076
+zcmbuAOK;Oa6ou~^i5)*+)CC2JKp!9w5(tZw(nX=7bOS<_<0MUKoD|z>X%T-N_|6?W
+zNu#K(ge=?Rnfp5DKK%F3UAtqiEm+?QOD(g?j%{osYuP2Mf>p}8v<Y98_3VwU*<)Mh
+zUPDVeCC`^UduUJ4klY13J?q*L&&I<DyIsBmvYE@BB3as#sbq^NCU~5WqVZ7TF}Lr?
+z%bxC6eg*qtJNC&wSc2t!`)pgbTdxkR&Dlr3?uB4`HUNv_3?9EQY_Q&{;|%t0!F#a#
+zobP(v6C1kbTW6=5vK8<cIVh2hF*OkecD~{_A+CM<=DymtjmH-3t;3PHsPHOYMyy&y
+zIN?2T*~s6rxH_;rLQ6iCA!Y5%;}gD;D`xSKcNdw|r31_kIM3|FHB&GRIZdWM6QbQ=
+zrw6_Qqy=(9b3Kv`N0Q<x_qbY)M|>%JEvzf50xQ>XojJ38EEL!gvRPc>C)$g+f_2#G
+zdxWu~Wd97^jQvB_<2qlmCx(W+FKeb$-^)?$QZ4Pd>?G)kq37H=IEK#jDesgTkC<|N
+zb^T1thZ=3LU#w3(k`D4c^mmYZ#ICYY+PUlNTiw-h?q->jY_Q+8bj;y7n(D53jmqmU
+zMLU_Zx*T0%2S~raf-hEEtZ}gvJa@tr><4j)(GxVpW8~t<SyXo`3l}_(LC^-x866aB
+zs>54)0hEe(fIWFytoL;~aP!7o#QOT5Tx7(f`7?4n5vRIF^_i2U%5yX8lb-!#S2dG)
+z{K|fuUh3Huc2xn&mMU$`>B@~LHtT+Ga=korVragW)r+IL(pB54u-wsfc~<x?JO|gI
+zxjGX9c@hJf3~_SYrXQZ(GWy#^JJ06o5;j*s*~~2EBL0~oH;X;8SYdrfH>5UW4KDA6
+zS*Jg9WP32FSsed$i`}^BIl#K+kDjGZYk5_N=ntrgq|Vn_%w^1*`aI*(SBbXfi7adK
+zMXd(2GF;SCS|`gqsRM;g_dd3AuM1U!YV?K25NlMDnlt)iH*v=PeZV{zgIe_vwH{7w
+F{sXzJVO;<K
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_12/tsc.log b/logs/phase_1_1_2_3_12/tsc.log
+new file mode 100644
+index 0000000..29260dd
+--- /dev/null
++++ b/logs/phase_1_1_2_3_12/tsc.log
+@@ -0,0 +1 @@
++tsc --noEmit exit code: 0
+diff --git a/scripts/postgres-concurrency-tests.mjs b/scripts/postgres-concurrency-tests.mjs
+index f67584a..662dae4 100644
+--- a/scripts/postgres-concurrency-tests.mjs
++++ b/scripts/postgres-concurrency-tests.mjs
+@@ -51,10 +51,10 @@ const discoveredTests = [
+   // E. Internal Window Barrier, XP Reconciliation & Issue/Completion Alignment (PG-13 to PG-18)
+   { id: 'PG-13', title: 'XP reconciliation vs classroom scoring during internal ledger-insert/profile-update window (deterministic trigger barrier + reverse)' },
+   { id: 'PG-14', title: 'XP reconciliation vs solo record_learning_activity() completion during internal ledger/profile window (+ reverse)' },
+-  { id: 'PG-15', title: 'Concurrent profile suspension (admin_update_user_status) vs issuance, solo completion, and classroom scoring' },
++  { id: 'PG-15', title: 'Concurrent profile suspension (admin_update_user_status) vs classroom scoring & solo completion (+ post-suspension check)' },
+   { id: 'PG-16', title: 'Concurrent student-session revocation vs attempt issuance and solo completion' },
+   { id: 'PG-17', title: 'Concurrent student-session revocation vs classroom submit_classroom_score() serialization' },
+-  { id: 'PG-18', title: 'Concurrent activity eligibility update vs solo record_learning_activity() and issue_learning_attempt() (lock-order alignment)' },
++  { id: 'PG-18', title: 'Concurrent activity eligibility update vs issue_learning_attempt() and record_learning_activity() (lock-order alignment)' },
+ ];
+ 
+ function parseRpc(val) {
+@@ -198,10 +198,11 @@ async function createActiveClassroomSession(client, { title, moduleId, moduleNam
+ }
+ 
+ async function runRealConcurrencySuite(url) {
++  const redactedUrl = url.replace(/:[^:@/]+@/, ':***@');
+   console.log('='.repeat(80));
+   console.log('REAL POSTGRESQL MULTI-CONNECTION AUTHENTICATED CONCURRENCY SUITE');
+   console.log('='.repeat(80));
+-  console.log(`Target Database: ${url}\n`);
++  console.log(`Target Database: ${redactedUrl}`);
+ 
+   const clientA = new Client({ connectionString: url });
+   const clientB = new Client({ connectionString: url });
+@@ -209,6 +210,10 @@ async function runRealConcurrencySuite(url) {
+ 
+   await Promise.all([clientA.connect(), clientB.connect(), clientMon.connect()]);
+ 
++  const envMeta = (await clientMon.query('SELECT version() AS ver, current_database() AS db_name;')).rows[0];
++  console.log(`PostgreSQL Version: ${envMeta.ver}`);
++  console.log(`Database Identity: ${envMeta.db_name}\n`);
++
+   for (const c of [clientA, clientB, clientMon]) {
+     await c.query(`SET statement_timeout = '10000'; SET lock_timeout = '8000';`);
+   }
+@@ -590,9 +595,11 @@ async function runRealConcurrencySuite(url) {
+     const probId = 'fraction-both-pg09';
+     await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${probId}', 'fraction-zirna', 'PG09', '4:1', 100, 3, 'both') ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';`);
+     const sess = await createActiveClassroomSession(mon, { title: 'PG-09 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
++    await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = '${probId}';`, [sess.sessionId]);
+     await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
++    if (!att1.success || !att1.attemptId) throw new Error(`PG-09 att1 issuance failed: ${JSON.stringify(att1)}`);
+ 
+     await setAuthContext(cB, { role: 'service_role' });
+     await cA.query('BEGIN;');
+@@ -604,6 +611,7 @@ async function runRealConcurrencySuite(url) {
+ 
+     await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
+     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
++    if (!att2.success || !att2.attemptId) throw new Error(`PG-09 att2 issuance failed: ${JSON.stringify(att2)}`);
+     await cB.query('BEGIN;');
+     await cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';`);
+     const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, '${probId}', '4:1', 'sub-pg09-2', $3) AS res;`, [sess.sessionId, jA.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
+@@ -611,15 +619,18 @@ async function runRealConcurrencySuite(url) {
+     await cB.query('COMMIT;');
+     const sc2 = await aScore;
+     if (sc2.success !== false || !/only be taken in solo mode/i.test(sc2.error)) throw new Error('Scoring after change to solo must reject');
++    await mon.query(`DELETE FROM public.classroom_score_submissions WHERE session_id = $1 AND problem_id = '${probId}';`, [sess.sessionId]);
+     await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
+   });
+ 
+   await test('PG-10', 'Concurrent participant removal (teacher host) versus submit_classroom_score() RPC', async (cA, cB, mon, { pidA, pidB, getTokA }) => {
+     const tokA = getTokA();
+     const sess = await createActiveClassroomSession(mon, { title: 'PG-10 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
++    await mon.query(`UPDATE public.classroom_session_problems SET max_attempts = 3 WHERE session_id = $1 AND problem_id = 'fraction-team-1';`, [sess.sessionId]);
+     await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+     const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+     const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
++    if (!att1.success || !att1.attemptId) throw new Error(`PG-10 att1 issuance failed: ${JSON.stringify(att1)}`);
+ 
+     await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.teacherActive });
+     await cA.query('BEGIN;');
+@@ -631,6 +642,7 @@ async function runRealConcurrencySuite(url) {
+ 
+     const j2 = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+     const att2 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
++    if (!att2.success || !att2.attemptId) throw new Error(`PG-10 att2 issuance failed: ${JSON.stringify(att2)}`);
+     await cB.query('BEGIN;');
+     await cB.query(`DELETE FROM public.session_participants WHERE session_id = $1 AND user_id = $2;`, [sess.sessionId, TEST_IDS.studentA]);
+     const aScore = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg10-2', $3) AS res;`, [sess.sessionId, j2.participant.teamId, att2.attemptId]).then((r) => parseRpc(r.rows[0].res));
+@@ -946,33 +958,82 @@ async function runRealConcurrencySuite(url) {
+     }
+   });
+ 
+-  await test('PG-15', 'Concurrent profile suspension (admin_update_user_status) vs issuance, solo completion, and classroom scoring', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
+-    const tokA = await refreshTokA();
++  await test('PG-15', 'Concurrent profile suspension (admin_update_user_status) vs classroom scoring & solo completion (+ post-suspension check)', async (cA, cB, mon, { pidA, refreshTokA }) => {
+     const soloProb = 'fraction-pg15-solo';
+-    await mon.query(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode) VALUES ('${soloProb}', 'fraction-zirna', 'PG15', '1:2', 50, 3, 'solo') ON CONFLICT (id) DO NOTHING;`);
++    const soloProbPost = 'fraction-pg15-solo-post';
++    await mon.query(`
++      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
++      VALUES
++        ('${soloProb}', 'fraction-zirna', 'PG15 Solo Concurrent', '1:2', 50, 3, 'solo'),
++        ('${soloProbPost}', 'fraction-zirna', 'PG15 Solo Post', '1:2', 50, 3, 'solo')
++      ON CONFLICT (id) DO NOTHING;
++    `);
+     const sess = await createActiveClassroomSession(mon, { title: 'PG-15 Sess', moduleId: 'fraction-zirna', moduleName: 'Fractions' });
+ 
+-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+-    const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
+-    const soloAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${soloProb}', 'solo', NULL) AS res;`)).rows[0].res);
+-    const clsAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
++    try {
++      const tokA1 = await refreshTokA();
++      await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA1.authSid });
++      const jA = parseRpc((await cA.query(`SELECT public.join_classroom_session($1, 'Stu A', '🚀') AS res;`, [sess.code])).rows[0].res);
++      const clsAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', $1) AS res;`, [sess.sessionId])).rows[0].res);
++      const soloPostAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${soloProbPost}', 'solo', NULL) AS res;`)).rows[0].res);
++      const ptsBeforeCls = Number((await mon.query(`SELECT points FROM public.profiles WHERE id = $1;`, [TEST_IDS.studentA])).rows[0].points);
++
++      // Part 1: Concurrent classroom scoring vs admin_update_user_status suspension
++      await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
++      await cB.query('BEGIN;');
++      await cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'PG-15 concurrent classroom suspension');`, [TEST_IDS.studentA]);
+ 
+-    // Admin suspends in open tx -> classroom scoring waits on profiles lock -> commits -> scoring rejects suspended profile
+-    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
+-    await cB.query('BEGIN;');
+-    await cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'PG-15 concurrent suspension');`, [TEST_IDS.studentA]);
++      const aCls = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg15-cls', $3) AS res;`, [sess.sessionId, jA.participant.teamId, clsAtt.attemptId]).then((r) => parseRpc(r.rows[0].res));
++      await waitForBackendLockWait(mon, pidA);
++      await cB.query('COMMIT;');
+ 
+-    const aCls = cA.query(`SELECT public.submit_classroom_score($1, $2, 'fraction-team-1', '4:1', 'sub-pg15-cls', $3) AS res;`, [sess.sessionId, jA.participant.teamId, clsAtt.attemptId]).then((r) => parseRpc(r.rows[0].res));
+-    await waitForBackendLockWait(mon, pidA);
+-    await cB.query('COMMIT;');
++      const clsRes = await aCls;
++      if (clsRes.success !== false || !/active student accounts/i.test(clsRes.error)) throw new Error(`PG-15 concurrent scoring must reject suspended student: ${JSON.stringify(clsRes)}`);
+ 
+-    const clsRes = await aCls;
+-    if (clsRes.success !== false || !/active student accounts/i.test(clsRes.error)) throw new Error(`PG-15 scoring must reject suspended student: ${JSON.stringify(clsRes)}`);
++      // Verify post-suspension sequential solo completion also rejects cleanly
++      const soloPostRes = parseRpc((await cA.query(`SELECT public.record_learning_activity($1, '1:2', 'sub-pg15-solo-post') AS res;`, [soloPostAtt.attemptId])).rows[0].res);
++      if (soloPostRes.success !== false || !/active student accounts/i.test(soloPostRes.error)) throw new Error(`PG-15 sequential post-suspension solo check failed: ${JSON.stringify(soloPostRes)}`);
+ 
+-    const soloRes = parseRpc((await cA.query(`SELECT public.record_learning_activity($1, '1:2', 'sub-pg15-solo') AS res;`, [soloAtt.attemptId])).rows[0].res);
+-    if (soloRes.success !== false || !/active student accounts/i.test(soloRes.error)) throw new Error(`PG-15 solo completion must reject suspended student: ${JSON.stringify(soloRes)}`);
++      const ptsAfterPart1 = Number((await mon.query(`SELECT points FROM public.profiles WHERE id = $1;`, [TEST_IDS.studentA])).rows[0].points);
++      const clsAttStatus = (await mon.query(`SELECT status FROM public.student_activity_attempts WHERE id = $1;`, [clsAtt.attemptId])).rows[0].status;
++      if (ptsAfterPart1 !== ptsBeforeCls || clsAttStatus !== 'issued') {
++        throw new Error(`PG-15 Part 1 leaked state after suspension: ptsBefore=${ptsBeforeCls}, ptsAfter=${ptsAfterPart1}, status=${clsAttStatus}`);
++      }
+ 
+-    await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${soloProb}';`, [TEST_IDS.studentA]);
++      // Part 2: Restore student active state + fresh bound session, then test CONCURRENT solo completion vs suspension
++      await mon.query(`UPDATE public.profiles SET status = 'active' WHERE id = $1;`, [TEST_IDS.studentA]);
++      const tokA2 = await refreshTokA();
++      await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA2.authSid });
++      const soloConcurrentAtt = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${soloProb}', 'solo', NULL) AS res;`)).rows[0].res);
++      const ptsBeforeSolo = Number((await mon.query(`SELECT points FROM public.profiles WHERE id = $1;`, [TEST_IDS.studentA])).rows[0].points);
++
++      await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
++      await cB.query('BEGIN;');
++      await cB.query(`SELECT public.admin_update_user_status($1, 'suspended', 'PG-15 concurrent solo suspension');`, [TEST_IDS.studentA]);
++
++      const aSolo = cA.query(`SELECT public.record_learning_activity($1, '1:2', 'sub-pg15-solo-concurrent') AS res;`, [soloConcurrentAtt.attemptId]).then((r) => parseRpc(r.rows[0].res));
++      await waitForBackendLockWait(mon, pidA);
++      await cB.query('COMMIT;');
++
++      const soloRes = await aSolo;
++      if (soloRes.success !== false || !/active student accounts/i.test(soloRes.error)) {
++        throw new Error(`PG-15 concurrent solo completion must reject suspended student: ${JSON.stringify(soloRes)}`);
++      }
++      const soloState = (await mon.query(`
++        SELECT p.points,
++               a.status AS attempt_status,
++               (SELECT COUNT(*)::int FROM public.xp_award_ledger WHERE attempt_id = $2) AS ledger_rows
++        FROM public.profiles p
++        JOIN public.student_activity_attempts a ON a.id = $2
++        WHERE p.id = $1;
++      `, [TEST_IDS.studentA, soloConcurrentAtt.attemptId])).rows[0];
++      if (Number(soloState.points) !== ptsBeforeSolo || soloState.attempt_status !== 'issued' || soloState.ledger_rows !== 0) {
++        throw new Error(`PG-15 Part 2 leaked XP or attempt completion after suspension: ${JSON.stringify(soloState)}`);
++      }
++    } finally {
++      await mon.query(`DELETE FROM public.xp_award_ledger WHERE student_id = $1 AND activity_id IN ('${soloProb}', '${soloProbPost}');`, [TEST_IDS.studentA]);
++      await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id IN ('${soloProb}', '${soloProbPost}');`, [TEST_IDS.studentA]);
++    }
+   });
+ 
+   await test('PG-16', 'Concurrent student-session revocation vs attempt issuance and solo completion', async (cA, cB, mon, { pidA, refreshTokA }) => {
+@@ -1016,7 +1077,7 @@ async function runRealConcurrencySuite(url) {
+     if (scRes.success !== false || !/expired or revoked/i.test(scRes.error)) throw new Error(`PG-17 scoring must reject revoked session: ${JSON.stringify(scRes)}`);
+   });
+ 
+-  await test('PG-18', 'Concurrent activity eligibility update vs solo record_learning_activity() and issue_learning_attempt() (lock-order alignment)', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
++  await test('PG-18', 'Concurrent activity eligibility update vs issue_learning_attempt() and record_learning_activity() (lock-order alignment)', async (cA, cB, mon, { pidA, pidB, refreshTokA }) => {
+     const tokA = await refreshTokA();
+     const probId = 'fraction-pg18-both';
+     await mon.query(`
+@@ -1025,36 +1086,59 @@ async function runRealConcurrencySuite(url) {
+       ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';
+     `);
+ 
+-    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
+-    await setAuthContext(cB, { role: 'service_role' });
+-    const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'solo', NULL) AS res;`)).rows[0].res);
++    try {
++      await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: tokA.authSid });
++      await setAuthContext(cB, { role: 'service_role' });
+ 
+-    // 1. B updates eligibility_mode -> 'classroom' in open tx (holding FOR NO KEY UPDATE on classroom_problems)
+-    //    A invokes record_learning_activity() -> locks classroom_problems FOR SHARE BEFORE student_activity_attempts FOR UPDATE
+-    //    Monitor proves A blocks on B -> B commits -> A unblocks, sees classroom-only, rejects cleanly with attempt left intact!
+-    await cB.query('BEGIN;');
+-    await cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
+-    const aComp = cA.query(`SELECT public.record_learning_activity($1, '7:8', 'sub-pg18-1') AS res;`, [att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
+-    await waitForBackendLockWait(mon, pidA);
+-    await cB.query('COMMIT;');
+-    const compRes = await aComp;
+-    if (compRes.success !== false || !/classroom-only/i.test(compRes.error)) {
+-      throw new Error(`Expected solo completion rejection after eligibility -> classroom: ${JSON.stringify(compRes)}`);
++      // 1A. Concurrent issue_learning_attempt('solo') while eligibility_mode -> 'classroom' update is open
++      await cB.query('BEGIN;');
++      await cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
++      const aIssueWait = cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'solo', NULL) AS res;`).then((r) => parseRpc(r.rows[0].res));
++      await waitForBackendLockWait(mon, pidA);
++      await cB.query('COMMIT;');
++      const issueRejected = await aIssueWait;
++      if (issueRejected.success !== false || !/only be taken in a classroom session|classroom-only/i.test(issueRejected.error)) {
++        throw new Error(`Expected concurrent issue_learning_attempt rejection after eligibility -> classroom: ${JSON.stringify(issueRejected)}`);
++      }
++      const leakedIssuances = Number((await mon.query(`SELECT COUNT(*)::int AS cnt FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA])).rows[0].cnt);
++      if (leakedIssuances !== 0) throw new Error(`PG-18 expected 0 issued attempts after rejection, found ${leakedIssuances}`);
++
++      // 1B. Reverse issuance order: A holds solo advisory lock + classroom_problems FOR SHARE -> B update waits -> A commits attempt cleanly -> B updates
++      await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
++      await cA.query('BEGIN;');
++      const att1 = parseRpc((await cA.query(`SELECT public.issue_learning_attempt('fraction-zirna', '${probId}', 'solo', NULL) AS res;`)).rows[0].res);
++      if (!att1.success) throw new Error(`PG-18 expected solo issuance to succeed: ${JSON.stringify(att1)}`);
++      const bUpdBehindIssue = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
++      await waitForBackendLockWait(mon, pidB);
++      await cA.query('COMMIT;');
++      await bUpdBehindIssue;
++
++      // 2. Restore 'both', B updates eligibility_mode -> 'classroom' in open tx -> A calls record_learning_activity() -> blocks on classroom_problems FOR SHARE -> rejects cleanly
++      await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
++      await cB.query('BEGIN;');
++      await cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
++      const aComp = cA.query(`SELECT public.record_learning_activity($1, '7:8', 'sub-pg18-1') AS res;`, [att1.attemptId]).then((r) => parseRpc(r.rows[0].res));
++      await waitForBackendLockWait(mon, pidA);
++      await cB.query('COMMIT;');
++      const compRes = await aComp;
++      if (compRes.success !== false || !/classroom-only/i.test(compRes.error)) {
++        throw new Error(`Expected solo completion rejection after eligibility -> classroom: ${JSON.stringify(compRes)}`);
++      }
++
++      // 3. Restore 'both', A starts record_learning_activity() holding classroom_problems FOR SHARE -> B concurrently updates eligibility -> waits cleanly behind A
++      await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
++      await cA.query('BEGIN;');
++      const okRes = parseRpc((await cA.query(`SELECT public.record_learning_activity($1, '7:8', 'sub-pg18-2') AS res;`, [att1.attemptId])).rows[0].res);
++      if (!okRes.success) throw new Error(`Expected solo completion to succeed while both-eligible: ${JSON.stringify(okRes)}`);
++      const bUpd = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
++      await waitForBackendLockWait(mon, pidB);
++      await cA.query('COMMIT;');
++      await bUpd;
++    } finally {
++      await mon.query(`DELETE FROM public.xp_award_ledger WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
++      await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
++      await mon.query(`UPDATE public.profiles p SET points = COALESCE((SELECT SUM(xp_awarded) FROM public.xp_award_ledger WHERE student_id = p.id), 0) WHERE id = $1;`, [TEST_IDS.studentA]);
+     }
+-
+-    // 2. Restore 'both', A starts record_learning_activity() holding classroom_problems FOR SHARE -> B concurrently updates eligibility -> waits cleanly behind A
+-    await mon.query(`UPDATE public.classroom_problems SET eligibility_mode = 'both' WHERE id = '${probId}';`);
+-    await cA.query('BEGIN;');
+-    const okRes = parseRpc((await cA.query(`SELECT public.record_learning_activity($1, '7:8', 'sub-pg18-2') AS res;`, [att1.attemptId])).rows[0].res);
+-    if (!okRes.success) throw new Error(`Expected solo completion to succeed while both-eligible: ${JSON.stringify(okRes)}`);
+-    const bUpd = cB.query(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = '${probId}';`);
+-    await waitForBackendLockWait(mon, pidB);
+-    await cA.query('COMMIT;');
+-    await bUpd;
+-
+-    await mon.query(`DELETE FROM public.xp_award_ledger WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
+-    await mon.query(`DELETE FROM public.student_activity_attempts WHERE student_id = $1 AND activity_id = '${probId}';`, [TEST_IDS.studentA]);
+-    await mon.query(`UPDATE public.profiles p SET points = COALESCE((SELECT SUM(xp_awarded) FROM public.xp_award_ledger WHERE student_id = p.id), 0) WHERE id = $1;`, [TEST_IDS.studentA]);
+   });
+ 
+   await Promise.all([clientA.end(), clientB.end(), clientMon.end()]);
