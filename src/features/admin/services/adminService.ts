@@ -31,8 +31,8 @@ const ADMIN_SETTINGS_KEY = 'zirna_admin_settings_v1';
 // 3. Production without Supabase / errors: explicit failure, zero demo substitution.
 export const isDevFallback = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
 
-// Initial Data Fixtures strictly for local dev mode
-const INITIAL_USERS: AdminUserItem[] = [
+// Initial Data Fixtures strictly gated out of production bundles
+const INITIAL_USERS: AdminUserItem[] = import.meta.env.DEV ? [
   {
     id: 'admin-demo-01',
     displayName: 'Dr. C. Vanlalruata (MEC Director)',
@@ -72,7 +72,7 @@ const INITIAL_USERS: AdminUserItem[] = [
     createdAt: '2026-10-10T10:30:00Z',
     lastActiveAt: '5 mins ago',
   },
-];
+] : [];
 
 const INITIAL_MODULES: AdminModuleConfig[] = MODULES_REGISTRY.map((m, idx) => ({
   id: m.id,
@@ -88,7 +88,7 @@ const INITIAL_MODULES: AdminModuleConfig[] = MODULES_REGISTRY.map((m, idx) => ({
   description: m.description,
 }));
 
-const INITIAL_CLASSROOMS: AdminClassroomItem[] = [
+const INITIAL_CLASSROOMS: AdminClassroomItem[] = import.meta.env.DEV ? [
   {
     id: 'cls-6b-gmhs',
     name: 'Class 6B Mathematics',
@@ -101,9 +101,9 @@ const INITIAL_CLASSROOMS: AdminClassroomItem[] = [
     status: 'active',
     createdAt: '2026-09-02T08:00:00Z',
   },
-];
+] : [];
 
-const INITIAL_SESSIONS: AdminLiveSession[] = [
+const INITIAL_SESSIONS: AdminLiveSession[] = import.meta.env.DEV ? [
   {
     id: 'sess-live-01',
     code: 'ZIRNA-4821',
@@ -118,7 +118,7 @@ const INITIAL_SESSIONS: AdminLiveSession[] = [
     startedAt: '18 mins ago',
     durationMinutes: 45,
   },
-];
+] : [];
 
 const INITIAL_PATHWAYS: AdminCoursePathway[] = [
   {
@@ -194,9 +194,9 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       { count: activeClassroomSessions, error: err5 },
       { count: totalCompletedChallenges, error: err6 },
     ] = await Promise.all([
-      supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'student'),
-      supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'teacher'),
-      supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'admin'),
+      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
+      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
+      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'admin'),
       supabase.from('classrooms').select('*', { count: 'exact', head: true }),
       supabase.from('classroom_sessions').select('*', { count: 'exact', head: true }).in('status', ['active', 'lobby']),
       supabase.from('learning_activity').select('*', { count: 'exact', head: true }),
@@ -291,7 +291,9 @@ export const getUsers = async (filter?: {
   search?: string;
 }): Promise<AdminUserItem[]> => {
   if (isSupabaseConfigured && supabase) {
-    let query = supabase.from('profiles').select('*');
+    let query = supabase
+      .from('profiles')
+      .select('id, display_name, email, username, role, status, school_name, grade, points, streak_days, created_at, updated_at');
 
     if (filter?.role && filter.role !== 'all') {
       query = query.eq('role', filter.role);

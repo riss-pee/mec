@@ -21,6 +21,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { useAuth } from '../AuthContext';
+import { isDevFallback } from '../services/authService';
 import { AuthPageViewMode } from '../types';
 import { toast } from 'sonner';
 
@@ -55,14 +56,16 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Fast Auto-fill Demo Helpers
+  // Fast Auto-fill Demo Helpers (strictly local offline dev builds only)
   const fillStudentDemo = () => {
+    if (!import.meta.env.DEV || !isDevFallback) return;
     setStudentUsername('alex.class06');
     setStudentPin('123456');
     setErrorMsg(null);
   };
 
   const fillTeacherDemo = () => {
+    if (!import.meta.env.DEV || !isDevFallback) return;
     setTeacherEmail('teacher@zirnastem.org');
     setTeacherPassword('teacher123');
     setErrorMsg(null);
@@ -297,7 +300,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                     <input
                       type="text"
                       required
-                      placeholder="Student Username (e.g. alex.class06)"
+                      placeholder="Enter your student username"
                       value={studentUsername}
                       onChange={(e) => setStudentUsername(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs font-bold text-black"
@@ -315,7 +318,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                     <input
                       type="password"
                       required
-                      placeholder="6-digit PIN (e.g. 123456)"
+                      placeholder="Enter 6-digit student PIN"
                       value={studentPin}
                       onChange={(e) => setStudentPin(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs font-bold text-black"
@@ -332,16 +335,18 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                   <span>{isSubmitting ? 'Verifying Student Passport...' : 'Enter Student Passport'}</span>
                 </button>
 
-                {/* Fast Student Demo Fill */}
-                <div className="pt-3 border-t border-black/10">
-                  <button
-                    type="button"
-                    onClick={fillStudentDemo}
-                    className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-black/20 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <span>⚡ Fill Demo Student (alex.class06 / 123456)</span>
-                  </button>
-                </div>
+                {/* Fast Student Demo Fill (Dev Only) */}
+                {import.meta.env.DEV && isDevFallback && (
+                  <div className="pt-3 border-t border-black/10">
+                    <button
+                      type="button"
+                      onClick={fillStudentDemo}
+                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-black/20 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>⚡ Fill Demo Student (alex.class06 / 123456)</span>
+                    </button>
+                  </div>
+                )}
               </form>
             )}
 
@@ -387,16 +392,18 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                   <span>{isSubmitting ? 'Authenticating Teacher...' : 'Enter Teacher Command Center'}</span>
                 </button>
 
-                {/* Fast Teacher Demo Fill */}
-                <div className="pt-3 border-t border-black/10">
-                  <button
-                    type="button"
-                    onClick={fillTeacherDemo}
-                    className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-black/20 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <span>⚡ Fill Demo Teacher (teacher@zirnastem.org)</span>
-                  </button>
-                </div>
+                {/* Fast Teacher Demo Fill (Dev Only) */}
+                {import.meta.env.DEV && isDevFallback && (
+                  <div className="pt-3 border-t border-black/10">
+                    <button
+                      type="button"
+                      onClick={fillTeacherDemo}
+                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-black/20 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>⚡ Fill Demo Teacher (teacher@zirnastem.org)</span>
+                    </button>
+                  </div>
+                )}
               </form>
             )}
 

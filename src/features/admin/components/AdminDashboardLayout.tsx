@@ -269,7 +269,7 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
                   {user?.displayName || 'Administrator'}
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  {user?.email || 'admin@zirnastem.org'}
+                  {user?.email || 'admin'}
                 </div>
               </div>
             </div>

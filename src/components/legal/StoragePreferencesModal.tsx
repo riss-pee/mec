@@ -69,7 +69,7 @@ export const StoragePreferencesModal: React.FC<StoragePreferencesModalProps> = (
       functional: false,
       analytics: false,
     });
-    toast.info('Storage consent withdrawn. Non-essential storage disabled.');
+    toast.info('Storage consent withdrawn. Non-essential local data purged and disabled.');
     onClose();
   };
 

@@ -89,13 +89,13 @@ export const AuthModal: React.FC = () => {
   };
 
   const fillDemoTeacher = () => {
-    if (!isDevFallback) return;
+    if (!import.meta.env.DEV || !isDevFallback) return;
     setEmail('teacher@zirnastem.org');
     setPassword('dev-teacher-local');
   };
 
   const fillDemoStudent = () => {
-    if (!isDevFallback) return;
+    if (!import.meta.env.DEV || !isDevFallback) return;
     setEmail('alex@zirnastem.org');
     setPassword('829410');
   };
@@ -242,7 +242,7 @@ export const AuthModal: React.FC = () => {
             </form>
 
             {/* Quick Demo Logins strictly for offline local development */}
-            {isDevFallback && (
+            {import.meta.env.DEV && (<>{isDevFallback && (
             <div className="mt-6 pt-4 border-t border-black/10">
               <div className="text-[10px] font-mono uppercase text-slate-500 font-bold mb-2">
                 Quick 1-Click Demo Accounts (Dev Only):
@@ -264,7 +264,7 @@ export const AuthModal: React.FC = () => {
                 </button>
               </div>
             </div>
-            )}
+            )}</>)}
 
             {/* Guest Entry Option */}
             <div className="mt-4 text-center">

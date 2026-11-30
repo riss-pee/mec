@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as consentManager from '../src/utils/consentManager.ts';
 
 let passed = 0;
 let failed = 0;
@@ -117,6 +118,85 @@ async function main() {
     assert(src.includes("sessionRefreshFailed = true"), 'submitTeamAnswer must track sessionRefreshFailed');
     assert(src.includes("sessionRefreshFailed,"), 'submitTeamAnswer return object must include sessionRefreshFailed property');
     assert(!src.includes("throw new Error('Cloud scoring succeeded, but session refresh is temporarily unavailable.')"), 'submitTeamAnswer must not throw error on session refresh failure after successful score');
+  });
+
+  // 9. Verify student-auth Edge Function forwards single trusted proxy IP and ignores arbitrary X-Forwarded-For chains (HIGH-02)
+  await runTest('EDGE-03', 'student-auth Edge Function forwards single-IP proxy headers without trusting multi-hop XFF', async () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/student-auth/index.ts'), 'utf8');
+    assert(src.includes('cf-connecting-ip') && src.includes('x-real-ip'), 'Must read single-IP proxy headers');
+    assert(!/headers\.get\(['"]x-forwarded-for['"]\)/i.test(src), 'Must not read untrusted x-forwarded-for header');
+    assert(src.includes('p_client_ip: clientIp'), 'Must forward p_client_ip to issue_student_session');
+  });
+
+  // 10. Verify atomic teacher application review and absence of wildcard profile queries (CRITICAL-01 / MEDIUM-01)
+  await runTest('PRV-01', 'Frontend services avoid wildcard profiles selects and route teacher review through atomic RPC', async () => {
+    const authSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/auth/services/authService.ts'), 'utf8');
+    const adminSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/admin/services/adminService.ts'), 'utf8');
+    assert(!/\.from\('profiles'\)\s*\.\s*select\(\s*'\*'/.test(authSrc), 'authService must not use .select("*") on profiles');
+    assert(!/\.from\('profiles'\)\s*\.\s*select\(\s*'\*'/.test(adminSrc), 'adminService must not use .select("*") on profiles');
+    assert(authSrc.includes("supabase.rpc('admin_review_teacher_application'"), 'reviewTeacherApplication must call atomic RPC');
+  });
+
+  // 11. Verify demo credentials are strictly gated by import.meta.env.DEV across views & services (HIGH-01)
+  await runTest('AUTH-02', 'Demo credentials and auto-fill controls are strictly gated behind import.meta.env.DEV', async () => {
+    const authPage = fs.readFileSync(path.resolve(process.cwd(), 'src/features/auth/components/AuthPageView.tsx'), 'utf8');
+    const adminLogin = fs.readFileSync(path.resolve(process.cwd(), 'src/features/admin/components/AdminLoginView.tsx'), 'utf8');
+    const studentHub = fs.readFileSync(path.resolve(process.cwd(), 'src/features/hub/pages/StudentHub.tsx'), 'utf8');
+    assert(authPage.includes('import.meta.env.DEV && isDevFallback'), 'AuthPageView demo UI must check import.meta.env.DEV && isDevFallback');
+    assert(adminLogin.includes('import.meta.env.DEV && isDevFallback'), 'AdminLoginView demo UI must check import.meta.env.DEV && isDevFallback');
+    assert(!studentHub.includes('alex.class06'), 'StudentHub must not fall back to demo username alex.class06');
+  });
+
+  // 12. Verify consent enforcement, withdrawal purge, complete inventory, export & third-party-safe erasure (MEDIUM-02 / MEDIUM-03)
+  await runTest('CONSENT-01', 'Consent manager blocks/purges optional storage on reject/withdraw and erases only app-owned keys', async () => {
+    const store = new Map();
+    const mockStorage = {
+      get length() { return store.size; },
+      key(idx) { return Array.from(store.keys())[idx] ?? null; },
+      getItem(k) { return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) { store.set(k, String(v)); },
+      removeItem(k) { store.delete(k); },
+      clear() { store.clear(); },
+    };
+
+    mockStorage.setItem('third_party_widget_pref', '{"theme":"dark"}');
+
+    // Before consent: functional writes blocked
+    const w0 = consentManager.writeConsentedStorage('fraction_game_score', '120', 'functional', mockStorage);
+    assert(w0 === false && mockStorage.getItem('fraction_game_score') === null, 'Must block optional write prior to consent');
+
+    // Accept functional consent: optional writes allowed & readable
+    consentManager.saveConsent({ essential: true, functional: true, analytics: false }, mockStorage);
+    const w1 = consentManager.writeConsentedStorage('fraction_game_score', '120', 'functional', mockStorage);
+    const w2 = consentManager.writeConsentedStorage('zirna_lang_pref', 'MIZO', 'functional', mockStorage);
+    const w3 = consentManager.writeConsentedStorage('symmetry_mirror_match_stats_v1', '{"score":50}', 'functional', mockStorage);
+    assert(w1 && w2 && w3, 'Accepted consent must permit functional storage writes');
+    assert(consentManager.readConsentedStorage('fraction_game_score', 'functional', mockStorage) === '120', 'Accepted consent must allow reading functional state');
+
+    // Reject non-essential -> auto-purges all optional keys while preserving consent & unrelated third-party keys
+    consentManager.saveConsent({ essential: true, functional: false, analytics: false }, mockStorage);
+    assert(mockStorage.getItem('fraction_game_score') === null, 'Rejecting functional consent must purge fraction_game_score');
+    assert(mockStorage.getItem('zirna_lang_pref') === null, 'Rejecting functional consent must purge zirna_lang_pref');
+    assert(mockStorage.getItem('symmetry_mirror_match_stats_v1') === null, 'Rejecting functional consent must purge symmetry_mirror_match_stats_v1');
+    assert(mockStorage.getItem('third_party_widget_pref') === '{"theme":"dark"}', 'Third-party storage must stay intact');
+
+    // Accept, seed essential + functional + third-party, verify export completeness & full app erasure
+    consentManager.saveConsent({ essential: true, functional: true, analytics: false }, mockStorage);
+    consentManager.writeConsentedStorage('fraction_game_score', '300', 'functional', mockStorage);
+    consentManager.writeConsentedStorage('zirna_auth_profile_v1', '{"id":"stu-1"}', 'essential', mockStorage);
+    consentManager.writeConsentedStorage('zirna_guest_daily_challenges_v1', '{"completedCount":2}', 'essential', mockStorage);
+
+    const exported = JSON.parse(consentManager.exportLocalDataAsJson(mockStorage));
+    for (const entry of consentManager.APP_STORAGE_INVENTORY) {
+      assert(Object.prototype.hasOwnProperty.call(exported.items, entry.key), `Export snapshot missing inventory key ${entry.key}`);
+    }
+    assert(!Object.prototype.hasOwnProperty.call(exported.items, 'third_party_widget_pref'), 'Export snapshot must scope strictly to app-owned keys');
+
+    const cleared = consentManager.clearAllZirnaLocalData(mockStorage);
+    assert(cleared.clearedKeys.includes('fraction_game_score'), 'Full erasure must delete functional module keys');
+    assert(cleared.clearedKeys.includes('zirna_auth_profile_v1'), 'Full erasure must delete cached auth profile');
+    assert(cleared.clearedKeys.includes('zirna_guest_daily_challenges_v1'), 'Full erasure must delete guest challenge quota key');
+    assert(mockStorage.getItem('third_party_widget_pref') === '{"theme":"dark"}', 'Full erasure must never delete unrelated third-party keys');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

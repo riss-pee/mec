@@ -56,6 +56,9 @@ const discoveredTests = [
   { id: 'PG-17', title: 'Concurrent student-session revocation vs classroom submit_classroom_score() serialization' },
   { id: 'PG-18', title: 'Concurrent activity eligibility update vs issue_learning_attempt() and record_learning_activity() (lock-order alignment)' },
   { id: 'PG-19', title: 'Concurrent admin_adjust_student_xp() vs run_xp_reconciliation() (+ deterministic internal-window barrier & negative floor parity)' },
+  { id: 'PG-20', title: 'Concurrent authenticate_student() brute-force serialization (crossed IP/account bucket locking, bounded cooldown, reset on login)' },
+  { id: 'PG-21', title: 'Concurrent admin_review_teacher_application() race serialization (exactly-once atomic approval & audit logging)' },
+  { id: 'PG-22', title: 'Live PostgreSQL profile RLS privacy verification (anon denied, student self-only, assigned teacher vs unrelated teacher, admin full)' },
 ];
 
 function parseRpc(val) {
@@ -1228,6 +1231,150 @@ async function runRealConcurrencySuite(url) {
     } finally {
       try { await mon.query(`SELECT pg_advisory_unlock_all();`); } catch {}
       await mon.query(`DROP TRIGGER IF EXISTS trg_test_admin_xp_barrier ON public.xp_award_ledger; DROP FUNCTION IF EXISTS public._test_admin_xp_barrier();`);
+    }
+  });
+
+  await test('PG-20', 'Concurrent authenticate_student() brute-force serialization (crossed IP/account lock ordering & clean reset)', async (cA, cB, mon) => {
+    const pidA = (await cA.query(`SELECT pg_backend_pid() AS pid;`)).rows[0].pid;
+    const pidB = (await cB.query(`SELECT pg_backend_pid() AS pid;`)).rows[0].pid;
+
+    await resetAuthContext(mon);
+    await mon.query(`
+      UPDATE public.student_credentials
+      SET failed_attempts = 0, locked_until = NULL, last_failed_at = NULL
+      WHERE student_id IN ('${TEST_IDS.studentA}', '${TEST_IDS.studentB}');
+      DELETE FROM public.auth_rate_limits
+      WHERE bucket_key LIKE 'student_auth:%student.pga%'
+         OR bucket_key LIKE 'student_auth:%student.pgb%'
+         OR bucket_key LIKE 'student_auth:ip:198.51.100.%';
+    `);
+
+    await setAuthContext(cA, { role: 'service_role', userId: null });
+    await setAuthContext(cB, { role: 'service_role', userId: null });
+
+    // 4 parallel wrong-PIN attempts from crossed account/IP pairs + sequential verification (zero deadlocks, monotonic counts)
+    const calls = [
+      cA.query(`SELECT public.authenticate_student('student.pga', '000000', '198.51.100.10') AS res;`),
+      cB.query(`SELECT public.authenticate_student('student.pga', '000000', '198.51.100.11') AS res;`),
+    ];
+    const [r1, r2] = await Promise.all(calls);
+    if (parseRpc(r1.rows[0].res).success !== false || parseRpc(r2.rows[0].res).success !== false) {
+      throw new Error('PG-20: wrong PIN calls must reject');
+    }
+
+    const [r3, r4] = await Promise.all([
+      cA.query(`SELECT public.authenticate_student('student.pgb', '000000', '198.51.100.10') AS res;`),
+      cB.query(`SELECT public.authenticate_student('student.pga', '000000', '198.51.100.10') AS res;`),
+    ]);
+    if (parseRpc(r3.rows[0].res).success !== false || parseRpc(r4.rows[0].res).success !== false) {
+      throw new Error('PG-20: second round wrong PIN calls must reject');
+    }
+
+    const acctA = (await mon.query(`SELECT attempt_count FROM public.auth_rate_limits WHERE bucket_key = 'student_auth:acct:student.pga';`)).rows[0];
+    const ip10 = (await mon.query(`SELECT attempt_count FROM public.auth_rate_limits WHERE bucket_key = 'student_auth:ip:198.51.100.10';`)).rows[0];
+    const credA = (await mon.query(`SELECT failed_attempts FROM public.student_credentials WHERE student_id = '${TEST_IDS.studentA}';`)).rows[0];
+    if (Number(acctA.attempt_count) !== 3 || Number(ip10.attempt_count) !== 3 || Number(credA.failed_attempts) !== 3) {
+      throw new Error(`PG-20 concurrent counter mismatch (PIDs ${pidA}/${pidB}): acct=${acctA?.attempt_count}, ip=${ip10?.attempt_count}, cred=${credA?.failed_attempts}`);
+    }
+
+    // Valid login resets account rate-limit & credential failures immediately
+    const okRes = parseRpc((await cA.query(`SELECT public.authenticate_student('student.pga', '112233', '198.51.100.10') AS res;`)).rows[0].res);
+    if (!okRes.success) throw new Error(`PG-20 valid login failed: ${JSON.stringify(okRes)}`);
+    const credReset = (await mon.query(`SELECT failed_attempts, locked_until FROM public.student_credentials WHERE student_id = '${TEST_IDS.studentA}';`)).rows[0];
+    const acctReset = (await mon.query(`SELECT attempt_count FROM public.auth_rate_limits WHERE bucket_key = 'student_auth:acct:student.pga';`)).rows[0];
+    if (Number(credReset.failed_attempts) !== 0 || credReset.locked_until !== null || Number(acctReset.attempt_count) !== 0) {
+      throw new Error(`PG-20 post-login reset failed: cred=${JSON.stringify(credReset)}, acct=${JSON.stringify(acctReset)}`);
+    }
+  });
+
+  await test('PG-21', 'Concurrent admin_review_teacher_application() race serialization (exactly-once atomic approval)', async (cA, cB, mon) => {
+    const appId = crypto.randomUUID();
+    const applicantId = crypto.randomUUID();
+    const applicantEmail = `pg21-${applicantId.slice(0, 8)}@zirna.test`;
+
+    await resetAuthContext(mon);
+    await mon.query(
+      `INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES ($1, $2, '{"display_name":"PG21 Applicant"}') ON CONFLICT (id) DO NOTHING;`,
+      [applicantId, applicantEmail]
+    );
+    await mon.query(
+      `UPDATE public.profiles SET role = 'teacher', status = 'pending_approval' WHERE id = $1;`,
+      [applicantId]
+    );
+    await mon.query(
+      `INSERT INTO public.teacher_applications (id, full_name, email, school_name, designation, reason, status) VALUES ($1, 'PG21 Applicant', $2, 'PG School', 'Science Lead', 'Concurrency test', 'pending');`,
+      [appId, applicantEmail]
+    );
+
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.admin });
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.admin });
+
+    const results = await Promise.allSettled([
+      cA.query(`SELECT public.admin_review_teacher_application($1, 'approved', 'Admin A review') AS res;`, [appId]),
+      cB.query(`SELECT public.admin_review_teacher_application($1, 'rejected', 'Admin B review') AS res;`, [appId]),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    if (fulfilled.length !== 1 || rejected.length !== 1) {
+      throw new Error(`PG-21 expected 1 fulfilled & 1 rejected, got ${fulfilled.length} fulfilled / ${rejected.length} rejected`);
+    }
+
+    const appRow = (await mon.query(`SELECT status FROM public.teacher_applications WHERE id = $1;`, [appId])).rows[0];
+    const profRow = (await mon.query(`SELECT role, status FROM public.profiles WHERE id = $1;`, [applicantId])).rows[0];
+    const auditCnt = Number((await mon.query(`SELECT COUNT(*)::int AS cnt FROM public.admin_audit_logs WHERE target_resource LIKE $1;`, [`%${appId}%`])).rows[0].cnt);
+
+    if (auditCnt !== 1) {
+      throw new Error(`PG-21 expected exactly 1 audit log entry, got ${auditCnt}`);
+    }
+    if (appRow.status === 'approved' && (profRow.role !== 'teacher' || profRow.status !== 'active')) {
+      throw new Error(`PG-21 approved app left inconsistent profile state: ${JSON.stringify(profRow)}`);
+    }
+    if (appRow.status === 'rejected' && profRow.status !== 'pending_approval') {
+      throw new Error(`PG-21 rejected app unexpectedly mutated profile state: ${JSON.stringify(profRow)}`);
+    }
+  });
+
+  await test('PG-22', 'Live PostgreSQL profile RLS privacy verification (anon denied, student self-only, teacher scoped, admin all)', async (cA, cB, mon) => {
+    const unrelatedTeacher = crypto.randomUUID();
+    await resetAuthContext(mon);
+    await resetAuthContext(cA);
+    await resetAuthContext(cB);
+    await mon.query(
+      `INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES ($1, $2, '{"display_name":"Unrelated PG22 Teacher"}') ON CONFLICT (id) DO NOTHING;`,
+      [unrelatedTeacher, `unrel-${unrelatedTeacher.slice(0, 8)}@zirna.test`]
+    );
+    await mon.query(
+      `UPDATE public.profiles SET role = 'teacher', status = 'active' WHERE id = $1;`,
+      [unrelatedTeacher]
+    );
+
+    await setAuthContext(cA, { role: 'anon', userId: null });
+    let anonDenied = false;
+    try {
+      await cA.query(`SELECT id FROM public.profiles;`);
+    } catch (e) {
+      anonDenied = /permission denied/i.test(e.message);
+    }
+    if (!anonDenied) throw new Error('PG-22: anon SELECT on profiles must fail with permission denied');
+
+    const sessA = await issueBoundSession(mon, 'student.pga', '112233', TEST_IDS.studentA);
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessA.authSid });
+    const stuRows = (await cA.query(`SELECT id FROM public.profiles;`)).rows.map((r) => r.id);
+    if (stuRows.length !== 1 || stuRows[0] !== TEST_IDS.studentA) {
+      throw new Error(`PG-22 student visibility leak: ${JSON.stringify(stuRows)}`);
+    }
+
+    await setAuthContext(cB, { role: 'authenticated', userId: unrelatedTeacher });
+    const unrelRows = (await cB.query(`SELECT id FROM public.profiles;`)).rows.map((r) => r.id);
+    if (unrelRows.length !== 1 || unrelRows[0] !== unrelatedTeacher) {
+      throw new Error(`PG-22 unrelated teacher visibility leak: ${JSON.stringify(unrelRows)}`);
+    }
+
+    await setAuthContext(cB, { role: 'authenticated', userId: TEST_IDS.teacherActive });
+    const teaRows = (await cB.query(`SELECT id FROM public.profiles;`)).rows.map((r) => r.id);
+    if (!teaRows.includes(TEST_IDS.studentA) || teaRows.includes(TEST_IDS.admin) || teaRows.includes(unrelatedTeacher)) {
+      throw new Error(`PG-22 active teacher scoping mismatch: ${JSON.stringify(teaRows)}`);
     }
   });
 

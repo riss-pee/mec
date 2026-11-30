@@ -39,8 +39,8 @@ export const sanitizeProfile = (profile: UserProfile): UserProfile => {
   return sanitized;
 };
 
-// Initial mock users strictly for local development fallback
-const INITIAL_DEMO_USERS: UserProfile[] = [
+// Initial mock users strictly gated out of production bundles
+const INITIAL_DEMO_USERS: UserProfile[] = import.meta.env.DEV ? [
   {
     id: 'admin-demo-01',
     email: 'admin@zirnastem.org',
@@ -144,9 +144,9 @@ const INITIAL_DEMO_USERS: UserProfile[] = [
     createdAt: '2026-10-01T09:15:00Z',
     isGuest: false,
   },
-];
+] : [];
 
-const INITIAL_TEACHER_APPLICATIONS: TeacherApplication[] = [
+const INITIAL_TEACHER_APPLICATIONS: TeacherApplication[] = import.meta.env.DEV ? [
   {
     id: 'app-teach-101',
     fullName: 'Pu Lalthanzuala Colney',
@@ -180,7 +180,7 @@ const INITIAL_TEACHER_APPLICATIONS: TeacherApplication[] = [
     reviewedBy: 'Dr. C. Vanlalruata (MEC Director)',
     adminNotes: 'Verified via Directorate of School Education teacher registry.',
   },
-];
+] : [];
 
 /**
  * Retrieves stored mock users strictly when running in local development fallback mode.
@@ -263,7 +263,7 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
 
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
-        .select('*')
+        .select('id, email, username, display_name, nickname, role, status, avatar, avatar_id, school_name, grade, roll_number, classroom_id, classroom_name, teacher_id, streak_days, longest_streak, points, total_learning_minutes, created_at, is_first_login')
         .eq('id', user.id)
         .single();
 
@@ -571,7 +571,7 @@ export const getStudentsByTeacher = async (teacherId: string): Promise<UserProfi
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('profiles')
-      .select('*')
+      .select('id, email, username, display_name, nickname, role, status, avatar, avatar_id, school_name, grade, roll_number, classroom_id, classroom_name, teacher_id, streak_days, longest_streak, points, total_learning_minutes, created_at')
       .eq('role', 'student')
       .eq('teacher_id', teacherId);
 
@@ -755,26 +755,18 @@ export const reviewTeacherApplication = async (
   adminNotes?: string
 ): Promise<void> => {
   if (isSupabaseConfigured && supabase) {
-    const reviewedAt = new Date().toISOString();
+    const { data, error } = await supabase.rpc('admin_review_teacher_application', {
+      p_application_id: appId,
+      p_decision: decision,
+      p_admin_notes: adminNotes ?? null,
+    });
 
-    const { data: appData, error: appErr } = await supabase
-      .from('teacher_applications')
-      .update({
-        status: decision,
-        reviewed_at: reviewedAt,
-        admin_notes: adminNotes,
-      })
-      .eq('id', appId)
-      .select()
-      .single();
+    if (error) {
+      throw new Error(`Review error: ${error.message}`);
+    }
 
-    if (appErr) throw new Error(`Review error: ${appErr.message}`);
-
-    if (decision === 'approved' && appData?.email) {
-      await supabase
-        .from('profiles')
-        .update({ status: 'active', role: 'teacher' })
-        .ilike('email', appData.email);
+    if (!data?.success) {
+      throw new Error(data?.error || 'Teacher application review failed.');
     }
     return;
   }

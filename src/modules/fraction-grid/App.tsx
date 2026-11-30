@@ -23,18 +23,19 @@ import {
   BookOpen,
   Languages
 } from 'lucide-react';
+import { readConsentedStorage, writeConsentedStorage } from '../../utils/consentManager';
 
 export default function App() {
   const [mode, setMode] = useState<GameMode>('explore');
   const [lang, setLang] = useState<Language>(() => {
-    const saved = localStorage.getItem('fraction_game_lang');
+    const saved = readConsentedStorage('fraction_game_lang', 'functional');
     return (saved === 'mizo' || saved === 'en') ? saved : 'en';
   });
 
   const t = translations[lang];
 
   useEffect(() => {
-    localStorage.setItem('fraction_game_lang', lang);
+    writeConsentedStorage('fraction_game_lang', lang, 'functional');
   }, [lang]);
   
   // Explore Mode Grid State (Sandbox)

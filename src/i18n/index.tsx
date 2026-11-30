@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Language, Translations } from './types';
 import { enTranslations } from './translations/en';
 import { mizoTranslations } from './translations/mizo';
+import { readConsentedStorage, writeConsentedStorage } from '../utils/consentManager';
 
 interface LanguageContextType {
   lang: Language;
@@ -18,7 +19,9 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Language>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(FALLBACK_KEY);
+      const saved =
+        readConsentedStorage(STORAGE_KEY, 'functional') ||
+        readConsentedStorage(FALLBACK_KEY, 'functional');
       if (saved === 'MIZO' || saved === 'mizo') return 'MIZO';
       return 'EN';
     } catch {
@@ -29,8 +32,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const setLang = (newLang: Language) => {
     setLangState(newLang);
     try {
-      localStorage.setItem(STORAGE_KEY, newLang);
-      localStorage.setItem(FALLBACK_KEY, newLang.toLowerCase());
+      writeConsentedStorage(STORAGE_KEY, newLang, 'functional');
+      writeConsentedStorage(FALLBACK_KEY, newLang.toLowerCase(), 'functional');
     } catch {
       // Ignore local storage write errors
     }

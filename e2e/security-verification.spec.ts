@@ -236,4 +236,49 @@ test.describe('Phase 1.1 Critical Security & Access Control Verification', () =>
     expect(evalRes.afterWrong).toBe(0);
     expect(evalRes.afterRight).toBe(100);
   });
+
+  test('SEC-12: Consent withdrawal purges optional keys and data deletion preserves unrelated third-party keys', async ({ page }) => {
+    await page.goto('/#data-deletion');
+
+    await page.evaluate(() => {
+      localStorage.setItem('third_party_e2e_key', 'keep-me');
+      localStorage.setItem('fraction_game_score', '250');
+      localStorage.setItem('zirna_lang_pref', 'MIZO');
+      localStorage.setItem('zirna_auth_profile_v1', JSON.stringify({ id: 'guest-test', role: 'guest', isGuest: true }));
+    });
+
+    await expect(page.locator('text=does not maintain remote user databases')).toHaveCount(0);
+
+    // Reject functional consent via consentManager -> optional keys purged, third-party kept
+    const afterReject = await page.evaluate(async () => {
+      const cm = await import('../src/utils/consentManager.ts');
+      cm.saveConsent({ essential: true, functional: false, analytics: false });
+      const blockedWrite = cm.writeConsentedStorage('fraction_game_score', '999', 'functional');
+      return {
+        blockedWrite,
+        scoreAfterReject: localStorage.getItem('fraction_game_score'),
+        langAfterReject: localStorage.getItem('zirna_lang_pref'),
+        thirdPartyAfterReject: localStorage.getItem('third_party_e2e_key'),
+      };
+    });
+
+    expect(afterReject.blockedWrite).toBe(false);
+    expect(afterReject.scoreAfterReject).toBeNull();
+    expect(afterReject.langAfterReject).toBeNull();
+    expect(afterReject.thirdPartyAfterReject).toBe('keep-me');
+
+    // Erase All Stored Data Now button deletes app keys cleanly without touching third-party keys
+    await page.getByRole('button', { name: /Erase All Stored Data Now/i }).click();
+    await expect(page.locator('text=Local Data Cleared')).toBeVisible();
+
+    const afterErase = await page.evaluate(() => ({
+      profileKey: localStorage.getItem('zirna_auth_profile_v1'),
+      consentKey: localStorage.getItem('zirna_storage_consent_v1'),
+      thirdPartyKey: localStorage.getItem('third_party_e2e_key'),
+    }));
+
+    expect(afterErase.profileKey).toBeNull();
+    expect(afterErase.consentKey).toBeNull();
+    expect(afterErase.thirdPartyKey).toBe('keep-me');
+  });
 });

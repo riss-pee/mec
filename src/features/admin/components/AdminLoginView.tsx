@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Shield, Lock, Mail, ArrowLeft, KeyRound, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
+import { isDevFallback } from '../../auth/services/authService';
 import { toast } from 'sonner';
 
 interface AdminLoginViewProps {
@@ -34,6 +35,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
   };
 
   const handleFillDemoAdmin = () => {
+    if (!import.meta.env.DEV || !isDevFallback) return;
     setEmail('admin@zirnastem.org');
     setPassword('admin123');
     setErrorMsg(null);
@@ -125,7 +127,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@zirnastem.org"
+                placeholder="admin@school.edu"
                 className="w-full pl-9 pr-3 py-2.5 bg-[#0B0F19] border-2 border-slate-700 rounded-lg text-white placeholder:text-slate-600 focus:outline-none focus:border-[#FFD166] transition-colors"
               />
             </div>
@@ -173,19 +175,21 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
           </div>
         </form>
 
-        {/* Demo Fast-fill Shortcut */}
-        <div className="mt-6 pt-5 border-t border-slate-800 text-center">
-          <div className="text-[11px] font-mono text-slate-500 mb-2">
-            EVALUATION & DEMONSTRATION ACCESS
+        {/* Demo Fast-fill Shortcut (Strictly Offline Dev Only) */}
+        {import.meta.env.DEV && isDevFallback && (
+          <div className="mt-6 pt-5 border-t border-slate-800 text-center">
+            <div className="text-[11px] font-mono text-slate-500 mb-2">
+              EVALUATION & DEMONSTRATION ACCESS
+            </div>
+            <button
+              type="button"
+              onClick={handleFillDemoAdmin}
+              className="w-full py-2 px-3 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-300 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <span>⚡ Auto-fill Owner Admin Demo Credentials</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleFillDemoAdmin}
-            className="w-full py-2 px-3 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-300 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <span>⚡ Auto-fill Owner Admin Demo Credentials</span>
-          </button>
-        </div>
+        )}
       </motion.div>
 
       {/* Footer Info */}

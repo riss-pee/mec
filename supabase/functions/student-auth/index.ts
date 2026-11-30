@@ -47,14 +47,25 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Extract single-IP proxy header strictly; never trust arbitrary comma-separated X-Forwarded-For chains.
+    const extractSingleHeaderIp = (raw: string | null): string | null => {
+      const cleaned = raw?.trim() || '';
+      if (!cleaned || cleaned.includes(',') || cleaned.length > 64) return null;
+      return /^[0-9a-fA-F:.]+$/.test(cleaned) ? cleaned : null;
+    };
+    const clientIp =
+      extractSingleHeaderIp(req.headers.get('cf-connecting-ip')) ||
+      extractSingleHeaderIp(req.headers.get('x-real-ip'));
+
     const adminClient = createClient(supabaseUrl, supabaseServiceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // 1. Verify student credentials, role='student', status='active', and create student_sessions row
+    // 1. Verify student credentials, role='student', status='active', enforce rate limits, and create student_sessions row
     const { data: authResult, error: rpcError } = await adminClient.rpc('issue_student_session', {
       p_username: String(username).trim().toLowerCase(),
       p_pin: String(pin).trim(),
+      p_client_ip: clientIp,
     });
 
     if (rpcError || !authResult?.success || !authResult?.profile || !authResult?.sessionId) {

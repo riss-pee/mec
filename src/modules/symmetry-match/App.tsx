@@ -13,6 +13,7 @@ import { PlayerStats } from './types';
 import ChallengeMode from './components/ChallengeMode';
 import SymmetrySandbox from './components/SymmetrySandbox';
 import { LanguageProvider, useLanguage } from './i18n';
+import { readConsentedStorage, writeConsentedStorage } from '../../utils/consentManager';
 
 const STORAGE_KEY = 'symmetry_mirror_match_stats_v1';
 
@@ -33,12 +34,12 @@ function AppContent() {
   // Interactive guide / onboarding popup
   const [showGuide, setShowGuide] = useState<boolean>(true);
 
-  // Player progress stats (persisted)
+  // Player progress stats (persisted only when functional storage is consented)
   const [stats, setStats] = useState<PlayerStats>(DEFAULT_STATS);
 
   // Load stats on mount
   useEffect(() => {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readConsentedStorage(STORAGE_KEY, 'functional');
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
@@ -59,7 +60,7 @@ function AppContent() {
   const updateStats = (updater: (prev: PlayerStats) => PlayerStats) => {
     setStats((prev) => {
       const updated = updater(prev);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      writeConsentedStorage(STORAGE_KEY, JSON.stringify(updated), 'functional');
       return updated;
     });
   };

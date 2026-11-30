@@ -3,6 +3,7 @@ import { GameMode, Challenge, ParseResult, Language } from '../types';
 import { generateChallenge, parseMathInput, simplifyFraction } from '../utils/mathUtils';
 import { playSuccessSound, playFailSound, playClickSound, playLevelUpSound } from '../utils/audio';
 import { translations, getInstructionText, getShadeFeedbackText } from '../utils/translations';
+import { readConsentedStorage, writeConsentedStorage } from '../../../utils/consentManager';
 import { 
   Trophy, 
   Flame, 
@@ -45,13 +46,13 @@ export default function ChallengePanel({
 }: ChallengePanelProps) {
   const t = translations[lang];
 
-  // Scoreboard state (persisted in local storage or session)
+  // Scoreboard state (persisted only when functional storage consent is active)
   const [score, setScore] = useState<number>(() => {
-    const saved = localStorage.getItem('fraction_game_score');
+    const saved = readConsentedStorage('fraction_game_score', 'functional');
     return saved ? parseInt(saved, 10) : 0;
   });
   const [streak, setStreak] = useState<number>(() => {
-    const saved = localStorage.getItem('fraction_game_streak');
+    const saved = readConsentedStorage('fraction_game_streak', 'functional');
     return saved ? parseInt(saved, 10) : 0;
   });
   const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>('easy');
@@ -79,13 +80,13 @@ export default function ChallengePanel({
     setGuessIsCorrect(false);
   }
 
-  // Sync score and streak to local storage
+  // Sync score and streak to consented local storage
   useEffect(() => {
-    localStorage.setItem('fraction_game_score', score.toString());
+    writeConsentedStorage('fraction_game_score', score.toString(), 'functional');
   }, [score]);
 
   useEffect(() => {
-    localStorage.setItem('fraction_game_streak', streak.toString());
+    writeConsentedStorage('fraction_game_streak', streak.toString(), 'functional');
   }, [streak]);
 
   // Load new challenge on mode or difficulty change

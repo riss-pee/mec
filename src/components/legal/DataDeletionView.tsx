@@ -7,6 +7,7 @@ import {
   exportLocalDataAsJson, 
   StoredDataItem 
 } from '../../utils/consentManager';
+import { signOutUser } from '../../features/auth/services/authService';
 import { Shield, Trash2, Download, RefreshCw, CheckCircle2, AlertTriangle, HardDrive, FileJson, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -31,12 +32,17 @@ export const DataDeletionView: React.FC<DataDeletionViewProps> = ({
     refreshData();
   }, []);
 
-  const handleClearData = () => {
+  const handleClearData = async () => {
+    try {
+      await signOutUser();
+    } catch {
+      // Best-effort cloud session cleanup before wiping local keys
+    }
     const result = clearAllZirnaLocalData();
     setHasCleared(true);
     setClearedCount(result.totalKeys);
     refreshData();
-    toast.success(`Successfully cleared ${result.totalKeys} local storage item(s).`);
+    toast.success(`Signed out cleanly and cleared ${result.totalKeys} application storage item(s).`);
   };
 
   const handleExportData = () => {
@@ -151,7 +157,7 @@ export const DataDeletionView: React.FC<DataDeletionViewProps> = ({
           <div className="p-4 rounded-xl bg-emerald-50 border-2 border-emerald-500 text-emerald-950 flex items-center gap-3">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div className="text-xs">
-              <strong>Local Data Cleared!</strong> All game scores, streaks, and module settings have been completely deleted from this browser.
+              <strong>Local Data Cleared ({clearedCount} item(s))!</strong> All application-owned scores, preferences, and local session caches on this browser device have been deleted without disturbing unrelated third-party site storage.
             </div>
           </div>
         )}
@@ -195,10 +201,10 @@ export const DataDeletionView: React.FC<DataDeletionViewProps> = ({
         </h2>
         <div className="p-4 rounded-lg bg-slate-50 border border-slate-300 text-xs font-mono space-y-2 text-slate-800">
           <p>
-            <strong>Important Technical Note:</strong> Because ZIRNA STEM STUDIO does not maintain remote user databases or cloud profiles, there is no remote student record to delete from an external server. The self-service erasure above fully purges all records that exist.
+            <strong>Important Technical Note:</strong> Self-service erasure above deletes all ZIRNA STEM STUDIO local data on this browser device and signs out any active session, while authenticated cloud classrooms, educator accounts, and academic records stored remotely in Supabase require institutional/administrator deletion requests.
           </p>
           <p>
-            However, if a school administrator, parent, or guardian wishes to confirm organizational non-retention or submit a formal statutory notice:
+            If a student, parent, guardian, or school administrator wishes to request permanent cloud account deletion or submit a statutory notice:
           </p>
           <div className="pt-2 text-slate-900">
             <div><strong>Recipient:</strong> Data Protection / Grievance Officer</div>

@@ -81,7 +81,7 @@ export const StudentHub: React.FC<StudentHubProps> = ({
                   STUDENT PASSPORT
                 </span>
                 <span className="font-mono text-xs text-slate-500 font-bold">
-                  @{user?.username || 'alex.class06'}
+                  @{user?.username || 'student'}
                 </span>
                 {user?.schoolName && (
                   <span className="font-mono text-xs text-slate-500 hidden sm:inline">

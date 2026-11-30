@@ -146,20 +146,13 @@ async function main() {
     `);
   }
 
-  // 2. Apply all migrations in chronological order
+  // 2. Apply all migrations in strict chronological order (zero schema shims)
   const migrationFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
   console.log(`Applying ${migrationFiles.length} forward-only migrations...`);
   for (const file of migrationFiles) {
     let sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
     if (!hasPgcrypto) {
       sql = sql.replace(/CREATE EXTENSION IF NOT EXISTS "pgcrypto";/gi, '-- pgcrypto shim active');
-    }
-    if (file === '20261113010000_admin_platform_management.sql') {
-      await db.exec(`ALTER TYPE public.user_role_type ADD VALUE IF NOT EXISTS 'admin';`);
-      await db.exec(`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS classroom_id UUID REFERENCES public.classrooms(id) ON DELETE SET NULL;`);
-    }
-    if (file === '20261113020000_student_provisioning_and_approvals.sql') {
-      await db.exec(`CREATE OR REPLACE FUNCTION public.is_teacher() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'teacher'); $$;`);
     }
     await db.exec(sql);
     console.log(`  Applied: ${file}`);
@@ -171,9 +164,12 @@ async function main() {
     GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
     GRANT SELECT, INSERT ON realtime.messages TO authenticated;
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;
+    REVOKE ALL ON public.profiles FROM anon, PUBLIC;
+    GRANT SELECT ON public.profiles TO authenticated;
     REVOKE ALL ON public.student_credentials FROM anon, authenticated, public;
     REVOKE ALL ON public.student_sessions FROM anon, authenticated, public;
     REVOKE ALL ON public.auth_rate_limits FROM anon, authenticated, public;
+    REVOKE ALL ON public.auth_security_events FROM anon, authenticated, public;
     REVOKE ALL ON public.account_deletion_jobs FROM anon, authenticated, public;
     REVOKE ALL ON public.classroom_problems FROM anon, authenticated, public;
     REVOKE ALL ON public.classroom_session_problems FROM anon, authenticated, public;
@@ -749,10 +745,10 @@ async function main() {
 
     const privs = await db.query(`
       SELECT
-        has_function_privilege('anon', 'public.issue_student_session(text, text)', 'EXECUTE') AS anon_issue,
-        has_function_privilege('authenticated', 'public.issue_student_session(text, text)', 'EXECUTE') AS auth_issue,
-        has_function_privilege('service_role', 'public.issue_student_session(text, text)', 'EXECUTE') AS svc_issue,
-        has_function_privilege('anon', 'public.authenticate_student(text, text)', 'EXECUTE') AS anon_auth,
+        has_function_privilege('anon', 'public.issue_student_session(text, text, text)', 'EXECUTE') AS anon_issue,
+        has_function_privilege('authenticated', 'public.issue_student_session(text, text, text)', 'EXECUTE') AS auth_issue,
+        has_function_privilege('service_role', 'public.issue_student_session(text, text, text)', 'EXECUTE') AS svc_issue,
+        has_function_privilege('anon', 'public.authenticate_student(text, text, text)', 'EXECUTE') AS anon_auth,
         has_function_privilege('authenticated', 'public.bind_student_auth_session(uuid, uuid, uuid)', 'EXECUTE') AS auth_bind,
         has_function_privilege('service_role', 'public.bind_student_auth_session(uuid, uuid, uuid)', 'EXECUTE') AS svc_bind
     `);
@@ -2202,13 +2198,6 @@ async function createMigrationTestDb(upToFile = null) {
     if (upToFile && file >= upToFile) break;
     let sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
     sql = sql.replace(/CREATE EXTENSION IF NOT EXISTS "pgcrypto";/gi, '-- pgcrypto shim active');
-    if (file === '20261113010000_admin_platform_management.sql') {
-      await testDb.exec(`ALTER TYPE public.user_role_type ADD VALUE IF NOT EXISTS 'admin';`);
-      await testDb.exec(`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS classroom_id UUID REFERENCES public.classrooms(id) ON DELETE SET NULL;`);
-    }
-    if (file === '20261113020000_student_provisioning_and_approvals.sql') {
-      await testDb.exec(`CREATE OR REPLACE FUNCTION public.is_teacher() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'teacher'); $$;`);
-    }
     await testDb.exec(sql);
   }
 
@@ -3124,6 +3113,199 @@ async function createMigrationTestDb(upToFile = null) {
     assert(adminOk === true, 'Authorized admin must succeed on admin_update_user_status');
     await asRole(db, 'authenticated', IDS.admin, () =>
       db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'active', 'Restore studentD after ACL verification');`));
+  });
+
+  // ==============================================================================
+  // PHASE 1.1.2.3.14 SECURITY BLOCKER CLOSURE TESTS
+  // ==============================================================================
+
+  await runTest('TEST-P14-01', 'CRITICAL-01: Profiles RLS denies anon/PUBLIC and scopes SELECT to self, assigned teachers, and admins', async () => {
+    const publicReadPol = await db.query(`
+      SELECT policyname FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'profiles' AND policyname = 'Public read profiles';
+    `);
+    assert(publicReadPol.rows.length === 0, 'Unrestricted "Public read profiles" policy must be removed');
+
+    const privs = (await db.query(`
+      SELECT
+        has_table_privilege('public', 'public.profiles', 'SELECT') AS pub_sel,
+        has_table_privilege('anon', 'public.profiles', 'SELECT') AS anon_sel,
+        has_table_privilege('authenticated', 'public.profiles', 'SELECT') AS auth_sel;
+    `)).rows[0];
+    assert(privs.pub_sel === false, 'PUBLIC must not have SELECT on public.profiles');
+    assert(privs.anon_sel === false, 'anon must not have SELECT on public.profiles');
+    assert(privs.auth_sel === true, 'authenticated must retain RLS-governed SELECT on public.profiles');
+
+    await expectError(
+      () => asRole(db, 'anon', null, () => db.query(`SELECT id, email FROM public.profiles;`)),
+      /permission denied/i,
+      'anon SELECT on public.profiles must fail with permission denied'
+    );
+
+    const sARows = (await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`SELECT id FROM public.profiles ORDER BY id;`), sessTokA)).rows.map((r) => r.id);
+    assert(sARows.length === 1 && sARows[0] === IDS.studentA, `Student must only view own profile row (saw ${sARows.length})`);
+
+    const tUnrelatedRows = (await asRole(db, 'authenticated', IDS.teacherUnrelated, () =>
+      db.query(`SELECT id FROM public.profiles ORDER BY id;`))).rows.map((r) => r.id);
+    assert(tUnrelatedRows.length === 1 && tUnrelatedRows[0] === IDS.teacherUnrelated, 'Unrelated teacher must only see own profile row');
+
+    const tActiveRows = (await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT id, role FROM public.profiles ORDER BY id;`))).rows;
+    assert(tActiveRows.some((r) => r.id === IDS.studentA), 'Assigned teacher must see assigned studentA');
+    assert(!tActiveRows.some((r) => r.id === IDS.teacherUnrelated || r.id === IDS.admin), 'Teacher must never see other teachers or admins');
+
+    const tSuspRows = (await asRole(db, 'authenticated', IDS.teacherSuspended, () =>
+      db.query(`SELECT id FROM public.profiles WHERE role = 'student';`))).rows;
+    assert(tSuspRows.length === 0, 'Suspended teacher must not read student profiles');
+
+    const adminRows = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT id FROM public.profiles;`))).rows;
+    assert(adminRows.some((r) => r.id === IDS.studentA) && adminRows.some((r) => r.id === IDS.teacherActive), 'Active admin must view all profiles');
+  });
+
+  await runTest('TEST-P14-02', 'HIGH-02: Separated IP/account rate-limit buckets, reset on valid login & bounded cooldown (no 15m weaponization)', async () => {
+    const u = 'student.p14.rl';
+    const uid = crypto.randomUUID();
+    await db.exec(`
+      INSERT INTO auth.users (id, email, raw_user_meta_data)
+      VALUES ('${uid}', 'rlp14@student.zirna.test', '{"display_name":"RL Student"}')
+      ON CONFLICT (id) DO NOTHING;
+      UPDATE public.profiles
+      SET role = 'student', status = 'active', username = '${u}', teacher_id = '${IDS.teacherActive}'
+      WHERE id = '${uid}';
+    `);
+    await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.provision_student_credential('${uid}', '${u}', '246810');`)
+    );
+
+    // Trigger 5 failures with explicit edge IP; verify separate ip & acct buckets exist (zero global untrusted bucket)
+    for (let i = 0; i < 5; i++) {
+      await asRole(db, 'service_role', null, () =>
+        db.query(`SELECT public.authenticate_student('${u}', '999999', '198.51.100.42');`)
+      );
+    }
+
+    const buckets = (await db.query(`
+      SELECT bucket_key, attempt_count
+      FROM public.auth_rate_limits
+      WHERE bucket_key IN ('student_auth:ip:198.51.100.42', 'student_auth:acct:${u}', 'student_auth:ip:untrusted_ip')
+      ORDER BY bucket_key;
+    `)).rows;
+    assert(buckets.some((b) => b.bucket_key === 'student_auth:ip:198.51.100.42' && b.attempt_count === 5), 'IP bucket must track independent IP attempts');
+    assert(buckets.some((b) => b.bucket_key === `student_auth:acct:${u}` && b.attempt_count === 5), 'Account bucket must track independent username attempts');
+    assert(!buckets.some((b) => b.bucket_key.includes('untrusted_ip')), 'Global untrusted_ip bucket must not exist');
+
+    // Verify bounded cooldown (30s..120s, never 15m+)
+    const credCooldown = (await db.query(`
+      SELECT failed_attempts, EXTRACT(EPOCH FROM (locked_until - now())) AS secs_remaining
+      FROM public.student_credentials WHERE student_id = '${uid}';
+    `)).rows[0];
+    assert(Number(credCooldown.failed_attempts) === 5, 'Should record 5 failed attempts');
+    assert(Number(credCooldown.secs_remaining) > 0 && Number(credCooldown.secs_remaining) <= 125, `Cooldown must be short/bounded (got ${credCooldown.secs_remaining}s)`);
+
+    // Verify auth_security_events logged safely with zero plaintext PIN and strict ACL
+    const events = (await db.query(`SELECT event_type, client_ip, details::text AS details_text FROM public.auth_security_events WHERE student_id = '${uid}';`)).rows;
+    assert(events.length >= 5, 'Security events must be recorded');
+    assert(events.some((e) => e.event_type === 'STUDENT_AUTH_CREDENTIAL_COOLDOWN'), 'Cooldown activation must be logged');
+    assert(events.every((e) => !e.details_text.includes('999999') && !e.details_text.includes('246810')), 'Security event details must NEVER contain PINs');
+
+    const evPrivs = (await db.query(`
+      SELECT
+        has_table_privilege('anon', 'public.auth_security_events', 'SELECT') AS anon_sel,
+        has_table_privilege('authenticated', 'public.auth_security_events', 'INSERT') AS auth_ins;
+    `)).rows[0];
+    assert(evPrivs.anon_sel === false && evPrivs.auth_ins === false, 'auth_security_events must deny anon SELECT and client INSERT');
+
+    // Expire cooldown, login cleanly, and verify failed_attempts + account bucket reset
+    await db.exec(`UPDATE public.student_credentials SET locked_until = now() - INTERVAL '1 second' WHERE student_id = '${uid}';`);
+    const okRes = (await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.authenticate_student('${u}', '246810', '198.51.100.42') AS res;`)
+    )).rows[0].res;
+    assert(okRes.success === true, 'Valid credentials after short cooldown must succeed');
+
+    const afterCred = (await db.query(`SELECT failed_attempts, locked_until FROM public.student_credentials WHERE student_id = '${uid}';`)).rows[0];
+    const afterAcctRl = (await db.query(`SELECT attempt_count FROM public.auth_rate_limits WHERE bucket_key = 'student_auth:acct:${u}';`)).rows[0];
+    assert(afterCred.failed_attempts === 0 && afterCred.locked_until === null, 'Valid login must reset student_credentials failure state');
+    assert(afterAcctRl.attempt_count === 0, 'Valid login must reset per-account rate limit bucket');
+
+    // Comma-spoofed IP must never enter IP bucket
+    const spoofed = (await asRole(db, 'service_role', null, () =>
+      db.query(`SELECT public.authenticate_student('${u}', '000000', '10.0.0.1, 203.0.113.9') AS res;`)
+    )).rows[0].res;
+    assert(spoofed.success === false, 'Wrong PIN still rejected');
+    const spoofIpRows = (await db.query(`SELECT * FROM public.auth_rate_limits WHERE bucket_key LIKE 'student_auth:ip:%10.0.0.1%';`)).rows;
+    assert(spoofIpRows.length === 0, 'Multi-IP spoofed p_client_ip string must be rejected before bucketing');
+  });
+
+  await runTest('TEST-P14-03', 'MEDIUM-01: admin_review_teacher_application enforces admin auth, locks pending rows, checks eligibility, updates profile atomically, and logs audit', async () => {
+    const appEmail = 'applicant.p14@zirna.test';
+    const appUserId = crypto.randomUUID();
+    const appId = crypto.randomUUID();
+
+    await db.exec(`
+      INSERT INTO auth.users (id, email, raw_user_meta_data)
+      VALUES ('${appUserId}', '${appEmail}', '{"display_name":"Teacher Applicant"}')
+      ON CONFLICT (id) DO NOTHING;
+      UPDATE public.profiles SET role = 'teacher', status = 'pending_approval' WHERE id = '${appUserId}';
+      INSERT INTO public.teacher_applications (id, full_name, email, school_name, designation, reason, status)
+      VALUES ('${appId}', 'Teacher Applicant', '${appEmail}', 'Aizawl High', 'Math Faculty', 'Testing atomic approval', 'pending');
+    `);
+
+    const reviewPrivs = (await db.query(`
+      SELECT
+        has_function_privilege('public', 'public.admin_review_teacher_application(uuid, text, text)', 'EXECUTE') AS pub_exec,
+        has_function_privilege('anon', 'public.admin_review_teacher_application(uuid, text, text)', 'EXECUTE') AS anon_exec,
+        has_function_privilege('authenticated', 'public.admin_review_teacher_application(uuid, text, text)', 'EXECUTE') AS auth_exec;
+    `)).rows[0];
+    assert(reviewPrivs.pub_exec === false && reviewPrivs.anon_exec === false && reviewPrivs.auth_exec === true, 'RPC EXECUTE grants must restrict to authenticated only');
+
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`SELECT public.admin_review_teacher_application('${appId}', 'approved', 'Escalation attempt');`), sessTokA),
+      /Only active administrators/i,
+      'Non-admin must be denied'
+    );
+
+    // Missing profile check on approve rolls back cleanly without marking approved
+    const missingAppId = crypto.randomUUID();
+    await db.exec(`
+      INSERT INTO public.teacher_applications (id, full_name, email, school_name, designation, reason, status)
+      VALUES ('${missingAppId}', 'Ghost User', 'ghost.p14@zirna.test', 'School', 'Staff', 'Missing profile', 'pending');
+    `);
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_review_teacher_application('${missingAppId}', 'approved', 'Should fail');`)),
+      /no user profile exists/i,
+      'Approving missing profile must fail atomically'
+    );
+    const missingStatus = (await db.query(`SELECT status FROM public.teacher_applications WHERE id = '${missingAppId}';`)).rows[0].status;
+    assert(missingStatus === 'pending', 'Failed approval must keep application in pending status');
+
+    // Valid atomic approval
+    const res = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_review_teacher_application('${appId}', 'approved', 'Verified school roster') AS res;`))).rows[0].res;
+    assert(res.success === true && res.decision === 'approved' && res.profileId === appUserId, 'Valid admin approval must succeed atomically');
+
+    const appAfter = (await db.query(`SELECT status, reviewed_by, admin_notes FROM public.teacher_applications WHERE id = '${appId}';`)).rows[0];
+    const profAfter = (await db.query(`SELECT role, status FROM public.profiles WHERE id = '${appUserId}';`)).rows[0];
+    const auditAfter = (await db.query(`SELECT action FROM public.admin_audit_logs WHERE target_resource LIKE '%${appId}%';`)).rows;
+    assert(appAfter.status === 'approved' && appAfter.admin_notes === 'Verified school roster', 'Application status & notes must update');
+    assert(profAfter.role === 'teacher' && profAfter.status === 'active', 'Applicant profile must activate as teacher atomically');
+    assert(auditAfter.some((a) => a.action === 'TEACHER_APPLICATION_APPROVED'), 'Approval must write immutable admin audit record');
+
+    // Double review blocked
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_review_teacher_application('${appId}', 'rejected', 'Re-review');`)),
+      /already been reviewed/i,
+      'Double review must be rejected'
+    );
+
+    // Rejection works even without an error and keeps profile untouched
+    const rejRes = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_review_teacher_application('${missingAppId}', 'rejected', 'Incomplete verification') AS res;`))).rows[0].res;
+    assert(rejRes.success === true && rejRes.decision === 'rejected', 'Valid admin rejection must succeed');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

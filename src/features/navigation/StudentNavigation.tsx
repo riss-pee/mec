@@ -203,7 +203,7 @@ export const StudentNavigation: React.FC<StudentNavigationProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="font-black text-xs text-black truncate">{user?.displayName}</div>
-                        <div className="text-[10px] text-purple-700 font-bold truncate">@{user?.username || 'alex.class06'}</div>
+                        <div className="text-[10px] text-purple-700 font-bold truncate">@{user?.username || 'student'}</div>
                         <div className="text-[9px] text-slate-500 truncate">{user?.schoolName || 'Govt. Mizo High School'}</div>
                       </div>
                     </div>
