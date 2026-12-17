@@ -55,10 +55,10 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: 100, opacity: 0 }}
         transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-        className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-xl z-50 bg-[#FFFDF5] border-3 border-black rounded-xl p-5 sm:p-6 brutal-shadow-lg font-sans text-slate-900"
+        className="fixed bottom-16 sm:bottom-5 left-2 right-2 sm:left-auto sm:right-6 sm:max-w-xl z-[60] bg-[#FFFDF5] border-2 sm:border-3 border-black rounded-xl p-3.5 sm:p-6 brutal-shadow-lg font-sans text-slate-900"
       >
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-lg bg-[#FFD166] border-2 border-black flex items-center justify-center shrink-0 text-black shadow-[1px_1px_0px_#000]">
+        <div className="flex items-start gap-2.5 sm:gap-3">
+          <div className="hidden sm:flex w-10 h-10 rounded-lg bg-[#FFD166] border-2 border-black items-center justify-center shrink-0 text-black shadow-[1px_1px_0px_#000]">
             <Cookie className="w-5 h-5 stroke-[2.2]" />
           </div>
 

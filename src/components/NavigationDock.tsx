@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { 
   Home, 
@@ -36,12 +36,13 @@ export const NavigationDock: React.FC<NavigationDockProps> = ({
   onOpenCommandPalette,
 }) => {
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-auto">
+    <div className="fixed bottom-3 sm:bottom-5 md:bottom-6 inset-x-0 z-50 px-2 sm:px-4 flex justify-center pointer-events-none">
       <motion.nav
         initial={{ y: 40, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 350, damping: 25 }}
-        className="retro-dock px-3 py-2 rounded-xl flex items-center gap-2 border-3 border-black bg-[#FFFDF5] shadow-[5px_5px_0px_#000]"
+        aria-label="Quick module dock"
+        className="pointer-events-auto retro-dock max-w-full px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl flex items-center gap-1 sm:gap-2 border-2 sm:border-3 border-black bg-[#FFFDF5] shadow-[3px_3px_0px_#000] sm:shadow-[5px_5px_0px_#000]"
       >
         {/* Hub / Home button */}
         <DockItem
@@ -53,7 +54,7 @@ export const NavigationDock: React.FC<NavigationDockProps> = ({
           color="#FFD166"
         />
 
-        <div className="w-0.5 h-6 bg-black/20 mx-0.5" />
+        <div className="w-0.5 h-5 sm:h-6 bg-black/20 mx-0.5 shrink-0" />
 
         {/* Modules items */}
         {MODULES_REGISTRY.map((mod) => {
@@ -71,13 +72,13 @@ export const NavigationDock: React.FC<NavigationDockProps> = ({
           );
         })}
 
-        <div className="w-0.5 h-6 bg-black/20 mx-0.5" />
+        <div className="w-0.5 h-5 sm:h-6 bg-black/20 mx-0.5 shrink-0" />
 
         {/* Command palette search button */}
         <DockItem
           icon={Search}
           label="Search Modules"
-          shortcut="?K"
+          shortcut="Ctrl+K"
           isActive={false}
           onClick={onOpenCommandPalette}
           color="#E2E8F0"
@@ -104,13 +105,19 @@ const DockItem: React.FC<DockItemProps> = ({
   onClick,
   color,
 }) => {
+  const [showTooltip, setShowTooltip] = useState(false);
+
   return (
     <motion.button
       whileHover={{ scale: 1.12, y: -2 }}
       whileTap={{ scale: 0.92 }}
       transition={{ type: 'spring', stiffness: 400, damping: 20 }}
       onClick={onClick}
-      className={`relative group p-2 rounded-lg transition-all flex items-center justify-center border-2 ${
+      onMouseEnter={() => setShowTooltip(true)}
+      onMouseLeave={() => setShowTooltip(false)}
+      onFocus={() => setShowTooltip(true)}
+      onBlur={() => setShowTooltip(false)}
+      className={`relative shrink-0 group p-1 sm:p-2 rounded-lg transition-all flex items-center justify-center border-2 cursor-pointer ${
         isActive
           ? 'border-black text-black shadow-[2px_2px_0px_#000]'
           : 'border-transparent text-slate-700 hover:text-black hover:border-black/50 hover:bg-[#FFF9E6]'
@@ -120,15 +127,20 @@ const DockItem: React.FC<DockItemProps> = ({
       }}
       aria-label={label}
     >
-      <Icon className="w-5 h-5 stroke-[2.2]" />
+      <Icon className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.2]" />
 
-      {/* Retro Tooltip Sticky Note */}
-      <div className="absolute -top-11 left-1/2 -translate-x-1/2 px-2.5 py-1 bg-[#FEF08A] border-2 border-black text-black text-xs font-mono font-bold rounded shadow-[2px_2px_0px_#000] opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity whitespace-nowrap flex items-center gap-1.5">
-        <span>{label}</span>
-        <span className="text-[10px] bg-black text-white px-1 py-0.2 rounded font-mono">
-          {shortcut}
-        </span>
-      </div>
+      {/* Retro Tooltip Sticky Note (desktop hover/focus) */}
+      {showTooltip && (
+        <div
+          aria-hidden="true"
+          className="hidden sm:flex absolute -top-11 left-1/2 -translate-x-1/2 px-2.5 py-1 bg-[#FEF08A] border-2 border-black text-black text-xs font-mono font-bold rounded shadow-[2px_2px_0px_#000] pointer-events-none whitespace-nowrap items-center gap-1.5"
+        >
+          <span>{label}</span>
+          <span className="text-[10px] bg-black text-white px-1 py-0.2 rounded font-mono">
+            {shortcut}
+          </span>
+        </div>
+      )}
     </motion.button>
   );
 };

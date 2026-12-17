@@ -21,23 +21,23 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   return (
-    <nav className="sticky top-0 z-40 bg-white border-b-3 border-black px-4 sm:px-8 py-3 shadow-sm select-none">
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+    <nav className="sticky top-0 z-40 bg-white border-b-3 border-black px-3 sm:px-8 py-2.5 sm:py-3 shadow-sm select-none">
+      <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
         {/* MEC Logo & Brand */}
         <div 
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="flex items-center gap-3 cursor-pointer"
+          className="flex items-center gap-2 sm:gap-3 cursor-pointer min-w-0"
         >
-          <div className="w-10 h-10 rounded-lg bg-[#06D6A0] border-2 border-black brutal-shadow-sm flex items-center justify-center font-mono font-black text-black text-base">
+          <div className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 rounded-lg bg-[#06D6A0] border-2 border-black brutal-shadow-sm flex items-center justify-center font-mono font-black text-black text-xs sm:text-base">
             MEC
           </div>
-          <div>
-            <div className="text-base sm:text-lg font-black tracking-tight text-black font-sans uppercase leading-none">
+          <div className="min-w-0">
+            <div className="text-xs sm:text-lg font-black tracking-tight text-black font-sans uppercase leading-tight truncate">
               {t.nav.brandTitle}
             </div>
-            <div className="text-[11px] font-mono font-bold text-slate-600 tracking-wider flex items-center gap-1.5 mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#06D6A0] inline-block animate-pulse" />
-              <span>{t.nav.brandSubtitle}</span>
+            <div className="text-[10px] sm:text-[11px] font-mono font-bold text-slate-600 tracking-wider flex items-center gap-1 mt-0.5 truncate">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#06D6A0] inline-block shrink-0 animate-pulse" />
+              <span className="truncate">{t.nav.brandSubtitle}</span>
             </div>
           </div>
         </div>
@@ -119,12 +119,12 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
         </div>
 
         {/* Right Controls: Language & Sign In */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           {/* Functional Bilingual Switcher: EN | MIZO */}
           <div 
             role="radiogroup" 
             aria-label="Language Selection"
-            className="flex items-center bg-[#F5F5F0] border-2 border-black rounded-md p-0.5 text-xs font-mono font-bold"
+            className="flex items-center bg-[#F5F5F0] border-2 border-black rounded-md p-0.5 text-[10px] sm:text-xs font-mono font-bold"
           >
             <button
               role="radio"
@@ -133,7 +133,7 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
                 setLang('EN');
                 toast.success('Language switched to English');
               }}
-              className={`px-2 py-0.5 rounded-xs transition-all cursor-pointer ${
+              className={`px-1.5 sm:px-2 py-0.5 rounded-xs transition-all cursor-pointer ${
                 lang === 'EN' ? 'bg-black text-white font-black' : 'text-slate-700 hover:text-black'
               }`}
             >
@@ -146,7 +146,7 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
                 setLang('MIZO');
                 toast.success('Tawng thlan: Mizo');
               }}
-              className={`px-2 py-0.5 rounded-xs transition-all cursor-pointer ${
+              className={`px-1.5 sm:px-2 py-0.5 rounded-xs transition-all cursor-pointer ${
                 lang === 'MIZO' ? 'bg-black text-white font-black' : 'text-slate-700 hover:text-black'
               }`}
             >
@@ -159,9 +159,9 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
             onClick={() => {
               window.location.hash = 'auth';
             }}
-            className="retro-btn px-4 py-1.5 rounded-md bg-[#FFD166] border-2 border-black font-mono font-bold text-xs text-black shadow-[2px_2px_0px_#000] cursor-pointer flex items-center gap-1.5 hover:bg-[#ffc947] transition-all"
+            className="retro-btn px-2.5 sm:px-4 py-1.5 rounded-md bg-[#FFD166] border-2 border-black font-mono font-bold text-[11px] sm:text-xs text-black shadow-[2px_2px_0px_#000] cursor-pointer flex items-center gap-1 sm:gap-1.5 hover:bg-[#ffc947] transition-all whitespace-nowrap"
           >
-            <User className="w-3.5 h-3.5" />
+            <User className="w-3.5 h-3.5 shrink-0" />
             <span>Sign In</span>
           </button>
 
