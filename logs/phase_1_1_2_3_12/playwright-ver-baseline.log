@@ -1,0 +1,653 @@
+
+Running 22 tests using 2 workers
+
+  x   1 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories (15.7s)
+  x   2 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview (15.7s)
+  x   4 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section (16.2s)
+  x   3 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section (16.2s)
+  x   6 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load (16.1s)
+  x   5 [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section (16.1s)
+  ok  8 [desktop-chrome] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.3s)
+  x   7 [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.4s)
+  x   9 [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.4s)
+  ok 10 [desktop-chrome] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (2.5s)
+  x  11 [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (6.1s)
+  x  12 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview (6.7s)
+  x  13 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories (6.7s)
+  x  14 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section (15.7s)
+  x  15 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section (15.8s)
+  x  16 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section (15.7s)
+  x  17 [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load (15.8s)
+  x  18 [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.1s)
+  ok 19 [mobile-viewport] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.1s)
+  ok 20 [mobile-viewport] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (2.1s)
+  x  21 [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.7s)
+  x  22 [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
+
+
+  1) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+      2 |
+      3 | test.describe('ZIRNA STEM STUDIO — Student Learning & Achievements Screens', () => {
+    > 4 |   test.beforeEach(async ({ page }) => {
+        |        ^
+      5 |     // Navigate to homepage
+      6 |     await page.goto('/');
+      7 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:4:8
+
+    Error: page.goto: Test timeout of 15000ms exceeded.
+    Call log:
+      - navigating to "http://localhost:3000/", waiting until "load"
+
+
+      4 |   test.beforeEach(async ({ page }) => {
+      5 |     // Navigate to homepage
+    > 6 |     await page.goto('/');
+        |                ^
+      7 |
+      8 |     // Sign in as student using 1-click demo credentials
+      9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:6:16
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-desktop-chrome\error-context.md
+
+  2) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+      2 |
+      3 | test.describe('ZIRNA STEM STUDIO — Student Learning & Achievements Screens', () => {
+    > 4 |   test.beforeEach(async ({ page }) => {
+        |        ^
+      5 |     // Navigate to homepage
+      6 |     await page.goto('/');
+      7 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:4:8
+
+    Error: page.goto: Test timeout of 15000ms exceeded.
+    Call log:
+      - navigating to "http://localhost:3000/", waiting until "load"
+
+
+      4 |   test.beforeEach(async ({ page }) => {
+      5 |     // Navigate to homepage
+    > 6 |     await page.goto('/');
+        |                ^
+      7 |
+      8 |     // Sign in as student using 1-click demo credentials
+      9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:6:16
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-desktop-chrome\error-context.md
+
+  3) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-desktop-chrome\error-context.md
+
+  4) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-desktop-chrome\error-context.md
+
+  5) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-desktop-chrome\error-context.md
+
+  6) [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-desktop-chrome\error-context.md
+
+  7) [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
+
+    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
+
+       9 |   
+      10 |   // Full page screenshot of the entire MEC layout
+    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
+         |   ^
+      12 |
+      13 |   // Above the fold hero screenshot
+      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\screenshot.spec.ts:11:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\error-context.md
+
+  8) [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+
+    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
+        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
+        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
+
+    Call log:
+      - waiting for getByRole('button', { name: /All Modules/i })
+
+
+      25 |
+      26 |     // Switch back to All Modules before searching
+    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
+         |                                                              ^
+      28 |
+      29 |     // Search filter for optics
+      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:27:62
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\error-context.md
+
+  9) [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByPlaceholder('Search games, concepts, topics')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
+      - waiting for getByPlaceholder('Search games, concepts, topics')
+
+
+      57 |     // Search for abacus
+      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
+    > 59 |     await expect(searchInput).toBeVisible();
+         |                               ^
+      60 |     await searchInput.fill('abacus');
+      61 |
+      62 |     // Click abacus result inside command palette modal
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:59:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\error-context.md
+
+  10) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0')) with timeout 5000ms
+      - waiting for getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
+
+
+       8 |     // Sign in as student using 1-click demo credentials
+       9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
+    > 10 |     await expect(page.getByRole('dialog', { name: /auth/i }).or(page.locator('.fixed.inset-0'))).toBeVisible();
+         |                                                                                                  ^
+      11 |
+      12 |     // Fill student demo login
+      13 |     const fillStudentBtn = page.getByRole('button', { name: /Fill Student/i });
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:10:98
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-36aec-d-display-learning-overview-mobile-viewport\error-context.md
+
+  11) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0')) with timeout 5000ms
+      - waiting for getByRole('dialog', { name: /auth/i }).or(locator('.fixed.inset-0'))
+
+
+       8 |     // Sign in as student using 1-click demo credentials
+       9 |     await page.getByRole('button', { name: /sign in/i }).first().click();
+    > 10 |     await expect(page.getByRole('dialog', { name: /auth/i }).or(page.locator('.fixed.inset-0'))).toBeVisible();
+         |                                                                                                  ^
+      11 |
+      12 |     // Fill student demo login
+      13 |     const fillStudentBtn = page.getByRole('button', { name: /Fill Student/i });
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:10:98
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-a0dbc-play-badges-with-categories-mobile-viewport\error-context.md
+
+  12) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-db212-oll-to-My-Classroom-section-mobile-viewport\error-context.md
+
+  13) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-c7f9e-roll-to-My-Students-section-mobile-viewport\error-context.md
+
+  14) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-0bd90-roll-to-Assignments-section-mobile-viewport\error-context.md
+
+  15) [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
+
+    Test timeout of 15000ms exceeded while running "beforeEach" hook.
+
+       95 |
+       96 | test.describe('ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation', () => {
+    >  97 |   test.beforeEach(async ({ page }) => {
+          |        ^
+       98 |     await page.goto('/');
+       99 |
+      100 |     // Sign in as teacher
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:97:8
+
+    Error: locator.fill: Test timeout of 15000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="email"]')
+
+
+      105 |       await fillTeacherBtn.click();
+      106 |     } else {
+    > 107 |       await page.locator('input[type="email"]').fill('teacher@zirnastem.org');
+          |                                                 ^
+      108 |       await page.locator('input[type="password"]').fill('teacher123');
+      109 |     }
+      110 |
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\learning-and-dashboard.spec.ts:107:49
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\learning-and-dashboard-ZIR-6e9cc-ks-to-sections-on-page-load-mobile-viewport\error-context.md
+
+  16) [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ────────
+
+    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
+
+       9 |   
+      10 |   // Full page screenshot of the entire MEC layout
+    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
+         |   ^
+      12 |
+      13 |   // Above the fold hero screenshot
+      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\screenshot.spec.ts:11:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\error-context.md
+
+  17) [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+
+    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
+        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
+        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
+
+    Call log:
+      - waiting for getByRole('button', { name: /All Modules/i })
+
+
+      25 |
+      26 |     // Switch back to All Modules before searching
+    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
+         |                                                              ^
+      28 |
+      29 |     // Search filter for optics
+      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:27:62
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\error-context.md
+
+  18) [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByPlaceholder('Search games, concepts, topics')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
+      - waiting for getByPlaceholder('Search games, concepts, topics')
+
+
+      57 |     // Search for abacus
+      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
+    > 59 |     await expect(searchInput).toBeVisible();
+         |                               ^
+      60 |     await searchInput.fill('abacus');
+      61 |
+      62 |     // Click abacus result inside command palette modal
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\_ver_baseline_tmp\e2e\suite.spec.ts:59:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\error-context.md
+
+  18 failed
+    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
+    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
+    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
+    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
+    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
+    [desktop-chrome] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
+    [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ───────────
+    [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+    [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:28:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated My Learning screen and display learning overview 
+    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:62:3 › ZIRNA STEM STUDIO — Student Learning & Achievements Screens › should navigate to dedicated Achievements screen and display badges with categories 
+    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:117:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Classroom section 
+    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:138:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to My Students section 
+    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:159:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should navigate and smooth scroll to Assignments section 
+    [mobile-viewport] › e2e\learning-and-dashboard.spec.ts:182:3 › ZIRNA STEM STUDIO — Teacher Dashboard Section Navigation › should support direct URL anchor links to sections on page load 
+    [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
+    [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+    [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+  4 passed (2.1m)

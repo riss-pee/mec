@@ -1,0 +1,225 @@
+
+Running 42 tests using 2 workers
+
+  ok  2 [desktop-chrome] › e2e\auth-and-roles.spec.ts:13:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should navigate to dedicated split-screen auth portal and toggle between student and email login (13.8s)
+  ok  1 [desktop-chrome] › e2e\auth-and-roles.spec.ts:27:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should enter as a guest learner and navigate to student dashboard (14.4s)
+  ok  3 [desktop-chrome] › e2e\auth-and-roles.spec.ts:45:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should render administrator login portal with security warning and role boundary (828ms)
+  ok  4 [desktop-chrome] › e2e\auth-and-roles.spec.ts:58:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should load multiplayer classroom arena view and accept session code input (850ms)
+  ok  5 [desktop-chrome] › e2e\auth-and-roles.spec.ts:69:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should access data deletion screen and allow DPDP compliance data purging (909ms)
+  ok  7 [desktop-chrome] › e2e\security-verification.spec.ts:19:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected (1.7s)
+  x   6 [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.2s)
+  ok  8 [desktop-chrome] › e2e\security-verification.spec.ts:44:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-02: Missing or whitespace-only credentials must be rejected without server submission (5.8s)
+  ok  9 [desktop-chrome] › e2e\security-verification.spec.ts:59:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-03: Suspended student accounts must be denied access with an explicit suspension notice (2.8s)
+  ok 10 [desktop-chrome] › e2e\security-verification.spec.ts:74:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-04: Non-admin users cannot access the administrator dashboard workspace (840ms)
+  ok 11 [desktop-chrome] › e2e\security-verification.spec.ts:85:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-05: Classroom session join rejects nonexistent or invalid session codes (934ms)
+  ok 12 [desktop-chrome] › e2e\security-verification.spec.ts:98:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-06: Newly created classroom session has clean teams with zero synthetic participants (1.1s)
+  ok 13 [desktop-chrome] › e2e\security-verification.spec.ts:134:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-07: Plaintext temporary PIN is never stored in browser active session profile (1.1s)
+  ok 14 [desktop-chrome] › e2e\security-verification.spec.ts:170:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records (789ms)
+  ok 15 [desktop-chrome] › e2e\security-verification.spec.ts:181:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-09: Classroom Realtime broadcast never accepts forged complete session objects (1.0s)
+  ok 16 [desktop-chrome] › e2e\security-verification.spec.ts:197:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent (1.1s)
+  ok 17 [desktop-chrome] › e2e\security-verification.spec.ts:214:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately (1.1s)
+  ok 18 [desktop-chrome] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.1s)
+  ok 20 [desktop-chrome] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (1.6s)
+  x  19 [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.5s)
+  ok 22 [mobile-viewport] › e2e\auth-and-roles.spec.ts:13:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should navigate to dedicated split-screen auth portal and toggle between student and email login (1.2s)
+  ok 23 [mobile-viewport] › e2e\auth-and-roles.spec.ts:27:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should enter as a guest learner and navigate to student dashboard (1.2s)
+  ok 24 [mobile-viewport] › e2e\auth-and-roles.spec.ts:45:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should render administrator login portal with security warning and role boundary (706ms)
+  ok 25 [mobile-viewport] › e2e\auth-and-roles.spec.ts:58:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should load multiplayer classroom arena view and accept session code input (690ms)
+  ok 26 [mobile-viewport] › e2e\auth-and-roles.spec.ts:69:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should access data deletion screen and allow DPDP compliance data purging (720ms)
+  x  21 [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
+  x  27 [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.2s)
+  ok 28 [mobile-viewport] › e2e\security-verification.spec.ts:19:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected (1.9s)
+  ok 29 [mobile-viewport] › e2e\security-verification.spec.ts:59:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-03: Suspended student accounts must be denied access with an explicit suspension notice (1.1s)
+  ok 31 [mobile-viewport] › e2e\security-verification.spec.ts:74:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-04: Non-admin users cannot access the administrator dashboard workspace (685ms)
+  ok 30 [mobile-viewport] › e2e\security-verification.spec.ts:44:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-02: Missing or whitespace-only credentials must be rejected without server submission (1.6s)
+  ok 32 [mobile-viewport] › e2e\security-verification.spec.ts:85:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-05: Classroom session join rejects nonexistent or invalid session codes (845ms)
+  ok 33 [mobile-viewport] › e2e\security-verification.spec.ts:98:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-06: Newly created classroom session has clean teams with zero synthetic participants (959ms)
+  ok 35 [mobile-viewport] › e2e\security-verification.spec.ts:170:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records (718ms)
+  ok 34 [mobile-viewport] › e2e\security-verification.spec.ts:134:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-07: Plaintext temporary PIN is never stored in browser active session profile (979ms)
+  ok 36 [mobile-viewport] › e2e\security-verification.spec.ts:181:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-09: Classroom Realtime broadcast never accepts forged complete session objects (1.0s)
+  ok 37 [mobile-viewport] › e2e\security-verification.spec.ts:197:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent (1.1s)
+  ok 38 [mobile-viewport] › e2e\security-verification.spec.ts:214:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately (928ms)
+  ok 39 [mobile-viewport] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (950ms)
+  ok 41 [mobile-viewport] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (1.4s)
+  x  40 [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (2.1s)
+  x  42 [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
+
+
+  1) [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
+
+    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
+
+       9 |   
+      10 |   // Full page screenshot of the entire MEC layout
+    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
+         |   ^
+      12 |
+      13 |   // Above the fold hero screenshot
+      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\screenshot.spec.ts:11:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\error-context.md
+
+  2) [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+
+    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
+        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
+        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
+
+    Call log:
+      - waiting for getByRole('button', { name: /All Modules/i })
+
+
+      25 |
+      26 |     // Switch back to All Modules before searching
+    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
+         |                                                              ^
+      28 |
+      29 |     // Search filter for optics
+      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:27:62
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\error-context.md
+
+  3) [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByPlaceholder('Search games, concepts, topics')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
+      - waiting for getByPlaceholder('Search games, concepts, topics')
+
+
+      57 |     // Search for abacus
+      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
+    > 59 |     await expect(searchInput).toBeVisible();
+         |                               ^
+      60 |     await searchInput.fill('abacus');
+      61 |
+      62 |     // Click abacus result inside command palette modal
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:59:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\error-context.md
+
+  4) [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ─────────
+
+    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
+
+       9 |   
+      10 |   // Full page screenshot of the entire MEC layout
+    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
+         |   ^
+      12 |
+      13 |   // Above the fold hero screenshot
+      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\screenshot.spec.ts:11:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\error-context.md
+
+  5) [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+
+    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
+        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
+        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
+
+    Call log:
+      - waiting for getByRole('button', { name: /All Modules/i })
+
+
+      25 |
+      26 |     // Switch back to All Modules before searching
+    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
+         |                                                              ^
+      28 |
+      29 |     // Search filter for optics
+      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:27:62
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\error-context.md
+
+  6) [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByPlaceholder('Search games, concepts, topics')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
+      - waiting for getByPlaceholder('Search games, concepts, topics')
+
+
+      57 |     // Search for abacus
+      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
+    > 59 |     await expect(searchInput).toBeVisible();
+         |                               ^
+      60 |     await searchInput.fill('abacus');
+      61 |
+      62 |     // Click abacus result inside command palette modal
+        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:59:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\error-context.md
+
+  6 failed
+    [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ───────────
+    [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+    [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+    [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
+    [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
+    [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
+  36 passed (55.5s)

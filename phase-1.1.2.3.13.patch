@@ -1,0 +1,1158 @@
+diff --git a/PHASE_1_1_2_3_13_LOCK_ORDER_AND_ACL_MATRIX.md b/PHASE_1_1_2_3_13_LOCK_ORDER_AND_ACL_MATRIX.md
+new file mode 100644
+index 0000000..ecbaa57
+--- /dev/null
++++ b/PHASE_1_1_2_3_13_LOCK_ORDER_AND_ACL_MATRIX.md
+@@ -0,0 +1,39 @@
++# Zirna STEM Studio — Phase 1.1.2.3.13 Lock-Order & ACL Matrix
++
++- **Migration:** [`supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql)
++- **Catalog Audit Log:** [`logs/phase_1_1_2_3_13/pg-acl-audit.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/pg-acl-audit.log)
++
++---
++
++## 1. Preserved Monotonic Lock Order (PostgreSQL 16 Verified `31 / 31`)
++
++Phase 1.1.2.3.11 locking design is preserved intact across all paths:
++
++1. **Classroom Context:** `classroom_sessions` -> `session_participants` -> `teams` -> `classroom_session_problems` (`FOR UPDATE` in `submit_classroom_score`; `FOR SHARE` in `issue_learning_attempt`).
++2. **Per-Round Advisory Issuance Lock:** `pg_advisory_xact_lock(md5(user:activity:session_or_solo:mode))` (`1`-arg `bigint`).
++3. **Activity Definition:** `classroom_problems` (`FOR SHARE`) strictly **before** `student_activity_attempts` across `issue_learning_attempt()`, `submit_classroom_score()`, and `record_learning_activity()`.
++4. **Attempt Lock:** `student_activity_attempts` (`FOR UPDATE` in completion/scoring).
++5. **XP Reconciliation Barrier `(1001, 1)` (`2`-arg namespace):**
++   - `run_xp_reconciliation()` acquires **exclusive** `pg_advisory_xact_lock(1001, 1)` before `LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE` -> `LOCK TABLE xp_award_ledger IN SHARE ROW EXCLUSIVE MODE`.
++   - `submit_classroom_score()`, `record_learning_activity()`, and `admin_adjust_student_xp()` acquire **shared** `pg_advisory_xact_lock_shared(1001, 1)` before `profiles FOR UPDATE` and ledger writes.
++6. **Account & Session Authorization:** `profiles` (`FOR SHARE` in issuance; `FOR UPDATE` in scoring/completion/suspension/XP adjustment) -> `student_sessions` (`FOR SHARE` on JWT-bound `auth_session_id` with `clock_timestamp()`).
++
++---
++
++## 2. SECURITY DEFINER Function ACL Verification (PostgreSQL 16 Catalog)
++
++All 5 RPCs audited for `PUBLIC` (`=X`) execute exposure are hardened in `20261127020000` (`logs/phase_1_1_2_3_13/pg-acl-audit.log`):
++
++| Function Signature | Prior `proacl` | Hardened `proacl` | `PUBLIC` | `anon` | `authenticated` | Runtime Guard |
++|---|---|---|---|---|---|---|
++| `admin_update_user_status(uuid,text,text)` | `{=X/postgres,postgres=X/postgres,authenticated=X/postgres}` | `{postgres=X/postgres,authenticated=X/postgres}` | **f** | **f** | **t** | `IF NOT public.is_admin()` |
++| `admin_adjust_student_xp(uuid,integer,text)` | `{postgres=X/postgres,authenticated=X/postgres}` | `{postgres=X/postgres,authenticated=X/postgres}` | **f** | **f** | **t** | `IF NOT public.is_admin()` |
++| `admin_terminate_session(uuid,text)` | `{=X/postgres,postgres=X/postgres,authenticated=X/postgres}` | `{postgres=X/postgres,authenticated=X/postgres}` | **f** | **f** | **t** | `IF NOT public.is_admin()` |
++| `admin_update_user_role(uuid,user_role_type,text)` | `{=X/postgres,postgres=X/postgres,authenticated=X/postgres}` | `{postgres=X/postgres,authenticated=X/postgres}` | **f** | **f** | **t** | `IF NOT public.is_admin()` |
++| `create_classroom_session(...,uuid)` | `{=X/postgres,postgres=X/postgres,authenticated=X/postgres}` | `{postgres=X/postgres,authenticated=X/postgres}` | **f** | **f** | **t** | `is_teacher() OR is_admin()` |
++
++- **Remaining `SECURITY DEFINER` RPCs Verified:**
++  - `authenticated`-only (`pub_exec=f`, `anon_exec=f`, `auth_exec=t`): `admin_begin_user_deletion`, `admin_delete_user_account`, `admin_update_classroom_status`, `admin_update_module_config`, `admin_update_platform_settings`, `admin_update_privacy_request`, `can_access_session_realtime`, `get_student_progress_summary`, `has_active_student_session`, `issue_learning_attempt`, `join_classroom_session`, `provision_student_credential`, `record_learning_activity`, `reset_student_pin`, `revoke_all_my_student_sessions`, `revoke_my_current_student_session`, `set_participant_ready`, `submit_classroom_score`, `teacher_assign_participant_team`, `update_classroom_session_lifecycle`, `update_participant_display`.
++  - `service_role`-only (`pub_exec=f`, `anon_exec=f`, `auth_exec=f`): `admin_finalize_user_deletion`, `admin_record_deletion_failure`, `authenticate_student`, `bind_student_auth_session`, `issue_student_session`, `revoke_student_session`, `run_xp_reconciliation`, `verify_student_session`.
++  - Internal (`{postgres=X/postgres}`): `log_admin_audit_event`.
++  - Preserved RLS policy helpers / trigger handlers (`DEFAULT(PUBLIC)`): `is_admin()`, `is_teacher()`, `is_session_host(uuid)`, `is_session_member(uuid)`, `handle_new_user()`, `prevent_self_admin_registration()`.
+diff --git a/PHASE_1_1_2_3_13_SECURITY_REVIEW_REPORT.md b/PHASE_1_1_2_3_13_SECURITY_REVIEW_REPORT.md
+new file mode 100644
+index 0000000..7f1042c
+--- /dev/null
++++ b/PHASE_1_1_2_3_13_SECURITY_REVIEW_REPORT.md
+@@ -0,0 +1,46 @@
++# Zirna STEM Studio — Phase 1.1.2.3.13 Security Review Report
++
++- **Branch:** `audit/phase-1`
++- **Starting Commit SHA:** `fb37aeeb49fbbb1246d85689c2a35f34830ad6c6`
++- **Production Branches Verified Untouched:**
++  - `ver`: `7e29cf345c688a9bd18b3c0b9be0f8fad3332684`
++  - `main`: `74983f7e7a88139c736ab1113595dbc3c5541b98`
++
++---
++
++## 1. Scope & Summary of Phase 1.1.2.3.13 Changes
++
++1. **Forward-Only Migration ([`20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql)):**
++   - Updated `public.admin_adjust_student_xp()` to clamp `v_applied_delta` at zero floor (`v_new_points - v_current_points`), enforce `role = 'student'`, write `v_applied_delta` to both `xp_award_ledger` and `profiles.points`, record requested vs applied deltas in `admin_audit_logs`, and preserve shared barrier `(1001, 1)` + `profiles FOR UPDATE`.
++   - Revoked `PUBLIC` and `anon` `EXECUTE` on `admin_update_user_status`, `admin_adjust_student_xp`, `admin_terminate_session`, `admin_update_user_role`, and `create_classroom_session` while granting `EXECUTE` strictly to `authenticated`.
++2. **Test Coverage Additions ([`scripts/db-security-tests.mjs`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/scripts/db-security-tests.mjs), [`scripts/postgres-concurrency-tests.mjs`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/scripts/postgres-concurrency-tests.mjs)):**
++   - Added 6 focused DB/ACL tests (`TEST-XP-ADJ-01`..`05`, `TEST-ACL-01`) and ensured chronological replay restores `20261127020000` after `TEST-REC-07`.
++   - Added real PostgreSQL 16 test `PG-19` verifying bidirectional serialization & trigger-barrier safety between `admin_adjust_student_xp()` and `run_xp_reconciliation()`.
++
++---
++
++## 2. Full Verification Results
++
++*(Real PostgreSQL concurrency tests and sequential PGlite tests are tracked strictly separately.)*
++
++| Verification Suite | Raw Log | Discovered | Executed | Passed | Failed | Skipped / Blocked | Notes |
++|---|---|---:|---:|---:|---:|---:|---|
++| `npm run test:concurrency:pg` (Real PostgreSQL 16.16) | [`logs/phase_1_1_2_3_13/test-concurrency-pg.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/test-concurrency-pg.log) | **31** | **31** | **31** | **0** | **0 / 0** | `PG-01`–`PG-19`, `AI-01`–`AI-06`, `AUTH-RC-01`–`06` on 3 independent TCP connections (`PID A=62, B=63, Mon=64`) |
++| `npm run test:security:db` (PGlite Sequential + SQL Audit) | [`logs/phase_1_1_2_3_13/test-security-db.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/test-security-db.log) | 94 | 94 | 94 | 0 | 0 / 0 | Includes `TEST-XP-ADJ-01`–`05` and `TEST-ACL-01` |
++| `npm run test:security:edge` | [`logs/phase_1_1_2_3_13/test-security-edge.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/test-security-edge.log) | 8 | 8 | 8 | 0 | 0 / 0 | Edge functions & multiplayer contracts |
++| `npm run test:dashboard` | [`logs/phase_1_1_2_3_13/test-dashboard.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/test-dashboard.log) | 7 | 7 | 7 | 0 | 0 / 0 | Dashboard reliability verification |
++| `npx tsc --noEmit` | [`logs/phase_1_1_2_3_13/tsc.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/tsc.log) | — | 1 | 1 | 0 | 0 / 0 | Exit code `0` |
++| `npm run build` | [`logs/phase_1_1_2_3_13/build.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/build.log) | — | 1 | 1 | 0 | 0 / 0 | `2254 modules transformed`, built in `14.58s` |
++| `npx playwright test --workers=2 --timeout=15000 --reporter=list` | [`logs/phase_1_1_2_3_13/playwright-full.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/playwright-full.log) | 42 | 42 | 36 | 6 | 0 / 0 | All 32 audit specs pass; all 6 failures pre-existing on `ver` |
++| PostgreSQL 16 `pg_proc` ACL Catalog Dump | [`logs/phase_1_1_2_3_13/pg-acl-audit.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/pg-acl-audit.log) | 41 | 41 | 41 | 0 | 0 / 0 | Zero `PUBLIC`/`anon` execute grants on hardened RPCs |
++
++---
++
++## 3. Non-Production & Safety Compliance
++
++- All 23 migrations applied cleanly in chronological order against disposable `zirna-pg-test` (`postgres:16-alpine`), which was removed after verification ([`logs/phase_1_1_2_3_13/pg-bootstrap.log`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/logs/phase_1_1_2_3_13/pg-bootstrap.log)).
++- Zero pushes, merges, deployments, or modifications to `ver`, `main`, or live production.
++
++## 4. Final Verdict
++
++**APPROVED FOR FINAL CONSOLIDATED SECURITY AUDIT**
+diff --git a/PHASE_1_1_2_3_13_XP_ACCOUNTING_REPORT.md b/PHASE_1_1_2_3_13_XP_ACCOUNTING_REPORT.md
+new file mode 100644
+index 0000000..9c1b510
+--- /dev/null
++++ b/PHASE_1_1_2_3_13_XP_ACCOUNTING_REPORT.md
+@@ -0,0 +1,37 @@
++# Zirna STEM Studio — Phase 1.1.2.3.13 Administrative XP Accounting Report
++
++- **Migration:** [`20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql`](file:///c:/Users/rspac/Documents/project/fraction-zirna-game/supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql)
++
++---
++
++## 1. Root Cause Fixed in `public.admin_adjust_student_xp()`
++
++Previously:
++- `INSERT INTO public.xp_award_ledger` recorded raw `p_delta`.
++- `UPDATE public.profiles` clamped `points` to `GREATEST(0, COALESCE(points, 0) + p_delta)`.
++- Any negative `p_delta` exceeding current balance caused `profiles.points = 0` while `xp_award_ledger` recorded the full negative `p_delta` (producing persistent negative ledger drift).
++- Non-student profile roles were not explicitly rejected.
++
++## 2. Implemented Accounting Semantics (`20261127020000`)
++
++Inside `public.admin_adjust_student_xp(p_student_id UUID, p_delta INT, p_reason TEXT)`:
++1. Enforces `public.is_admin()` and delta bounds `(-500..200)`.
++2. Acquires `PERFORM pg_advisory_xact_lock_shared(1001, 1);` prior to profile/ledger locks.
++3. Locks target `public.profiles` row (`FOR UPDATE`), verifies row existence and `role = 'student'`.
++4. Computes zero-floored balance & applied delta:
++   - `v_current_points := GREATEST(0, COALESCE(v_target.points, 0));`
++   - `v_new_points := GREATEST(0, v_current_points + p_delta);`
++   - `v_applied_delta := v_new_points - v_current_points;`
++5. Inserts **`v_applied_delta`** into `public.xp_award_ledger` and sets `profiles.points = v_new_points`.
++6. Logs both requested `p_delta` and applied `v_applied_delta` (`Requested XP delta: %s; Applied XP delta: %s (balance: %s -> %s)`) in `admin_audit_logs`.
++
++## 3. Verified Accounting & Concurrency Matrix
++
++| Test | Scenario (Start -> Request) | Verified Applied Delta | Verified Final Balance / Ledger Sum | Evidence |
++|---|---|---:|---:|---|
++| `TEST-XP-ADJ-01` | `0 -> +50` and `100 -> +50` | `+50` / `+50` | `50 / 50` and `150 / 150` | `test-security-db.log` |
++| `TEST-XP-ADJ-02` | `100 -> -50` | `-50` | `50 / 50` | `test-security-db.log` |
++| `TEST-XP-ADJ-03` | `100 -> -200` (exceeds balance) | **`-100`** | `0 / 0` + audit shows `-200` vs `-100` | `test-security-db.log` |
++| `TEST-XP-ADJ-04` | `0 -> -500` (at zero floor) | **`0`** | `0 / 0` + audit shows `-500` vs `0` | `test-security-db.log` |
++| `TEST-XP-ADJ-05` | Teacher, admin, missing target; student/anon callers | Rejected | `0` ledger/profile writes | `test-security-db.log` |
++| `PG-19` | Real PG16 multi-connection `admin_adjust_student_xp(-200 on 100)` vs `run_xp_reconciliation()` (+ trigger barrier between ledger insert & profile update + reverse order) | **`-100`** | `0 / 0` (`adjustmentsWritten = 0`, 0 discrepancies) | `test-concurrency-pg.log` |
+diff --git a/logs/phase_1_1_2_3_13/build.log b/logs/phase_1_1_2_3_13/build.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..edda31ee496bbd3a55a23b4311aaf60a00dc6bf9
+GIT binary patch
+literal 5308
+zcmc(j+fy7x6vj{aXq8WS^ku|oV(HGZS1u1JkxN8{B%;P5Skz`%U}0G{d%?hif4chn
+zx@l*27Xs`~l{Gb&?mm6``_4Jt)2ILW`xE=vo>^pv*0Y8sHn5hRTgM7^#aEB72H$-f
+zQW{v(zO{Lat;9V~ueYwgZ3h<gTwKeIx2gS8dt()=+nJ?O7nEbGa@W!4CCW&onp<Ev
+zatP1C6Iqw%IU^1;Xk+@v8U0?*5_&Z5z;Wxq;*g#_YQ0Y1D@CSpA3aI?Mpovkfi9xO
+zkJ-iseae$Mn_!CFcs*n~l$wkc&?j~b;*OotI~_Mc>luuO&hDP)k+Xc4G5YkrLQ5(y
+zY(jZJOP@YP$5|-PGPcv08vQ*zkC8gFHrl4SQd{V&bUlhj3)&P36=$JS`)&+PDj)Fq
+zo*#V?;Zem`*Osp}DXJD+42<dt-cirnS=VT7V39to2Rw_;?%oCkTSN1{t=K!e1nVgy
+zB~CVQ7=M45bqQ@g{xt(e(T-Z_F4koi_cdFb&~rc5nn|Oq6L|MvrzkD(KIWZ(vA}$4
+zVRPA{W+#08ZqKoStbW2<7Wgo0Nl3Z^``K7~J!M;(&@(M-#k*#<*lok@f*7dUE*?+W
+zjr%y1@5_49M-TILU_Gg4TGnlRuN7m+`v^bx;s3&ZBg!{<KIhg-6TBPv`uF`<FS4%W
+z;p?jVSB%b-X<7TVyG7*twXtBU__<DemtkBZ@^9mO-w0p4VLndd>&gv!re(dtO4)V(
+zeNA-N><9QKlyB#n`ui?lSDA_WqwD`W>Z6CTF5!U~U6lzvv$9?#&iCylalT4C@8-g~
+z=GO4~%&VDaUCMDa3%*{n4QBNw-mYWQ?{i|UomO?`d0hgL{@3}fW-04UTW3A{g;?As
+z%JYcuIyTgPwKNf#4~=lK){by|rpy}Qudw7UJEC{?Ctlymg|*hP7_5`?@nNjXZl)~V
+zu*aK~^%k0cWaYl%Pql^5^YHZ&vqh`WWMn>+wU3#}Kj5sa*I@mU{nvZ`RSUU9xYi)8
+zz4JM+R?IBsxSFN8h<0ZetYcMnEF0`kI(Pb89;<-G=Qbgms8Dx?4Zq<%?`HPG2;Q_u
+znit)icT~_KFE8=FX-0Qk&ZqoKxl|JwWh)+)FenmM*lR}omzHhMekG2T^Y!`Gv&$bV
+z;oGlmYm^4ud-gMW8}#?N;U1RgQVQ>wQXfRi_*9vvcJU4LErV4feobAtzT|6;{>n|8
+z_V^m-oNJ$>{Fa`=q|B*DRum-n884g9szn%zE>Gw<NtKmDwCU?-ru05`SdP#-j^!`=
+z|1Mz(Hj#Z+L8;S<BUtvx`ZnRG3?ay5-}31;Z3ElE2FjOO$hMr-)b=#v@nvL``FqcO
+zMe7^;gGh|<Y17$MqplMz3GXhl{xoGA-v)D_&2?$7-2PoQ4r8vPUnd+rP#>V#;}f42
+z^QQ?nof#<eQ<k4f`!V!<YM+^~?KnxrZT9pbavoHzGKikb9dxcTaB<e*tH!(vxviuR
+zX;WP56hzED)`XV8FQ!enbjH$hv8Z?zmI5uB7v5qKZI?*-=uc?VPQL5d4!|wc14=^d
+zV_IiVT^ECzXTm7t4eESt7DaYENu_5<v9qWwKBV6Z?tol5(mAyQ>hz4SEvu}m4X5<f
+zCLr^O<so?^Yg^Az{t^<Myhv*wOBA`(BOp*#rg3HcqT{OgRE9pJF12d`nJm_#eNIh^
+zwlIP=>*ZjJ6)b*251kfev8Ja>iUXfdNy49yc}wezDPl*WD3RCw`IOG?8q{a4n~uCg
+stIn)mkM#QKzY)SIT{xTbtEtxKM^93nLZa~^)<Nx9bw<+9oKT3}zry?ZzW@LL
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/pg-acl-audit.log b/logs/phase_1_1_2_3_13/pg-acl-audit.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..f2b78e290296ad9cc3aeea3ff3fae877695f27ca
+GIT binary patch
+literal 24058
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/pg-bootstrap.log b/logs/phase_1_1_2_3_13/pg-bootstrap.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b711db645a437c020e3b0c54e01bd7052c5afbf
+GIT binary patch
+literal 4148
+zcmcJS&2Q5{5XI+=#Q%^ZAPOW+KTlM^0jY-~BrXV9shcJdX;NahYWU-U_uI+F`EXOm
+zEwa{$*SkA!-n^Yz|NZm9#x~N`wbXLmFYMSFcCFq_&pn%{FSB1ZRR3FDt8b3&Rk+?;
+z(^__5Z|vQyH8o>TSKD^=W_{*!duAW4BP$&{SIcCnVV{MdD?GUk)TX6qn0dB@@T+~X
+zQ_cRSxf8842wvey`M9R-3nlkP7}>BpJJeI6*0vpand&~&IwQN$yB)jIZ>FBtnvrVG
+zmBtM83}X%9pX%Pzn^eCq>_l&P53dc`*^{+a;N|7YGwZp{bB)gp-)JYAf2~!fVU?an
+zwZtQ~`|^;OjrDdcn*;TA^uHlYgAg$|bp|r=$7&5--?iqMu2XURNzDIHUrW(y$$m3j
+zyLu|FMC%SiT(V#hpOe7DFsu){j_|>FqJKB)?aN13%XU_qbGxi`5j+`bRkxAbr97R?
+z?04jQM}Bto>`JL;6W{$xggF=fs66b#@vT^lS|XOc;O9u=KuLUj6zpePd)|^NA_9Iv
+z!7jYfs@?Fkj42KM5#vAz>RVmpyRVfdGv873as-I$g?PwAzxzH3`!%iU@gnbK3X4i2
+z;@EXH-v&;ub@%;E#E5>X`?m3S<_onGZ&-l;L_48qMMOLsC1G4-%QaEYdV3!Ga_cRj
+z_<z<5<=t-`9?%?~#~f3J=~8d+#9ZASuwQ|R$VMhBp4m{TtI>C1tW=p$6BpD$pU16U
+zj1DRw+nvR!4B4G@<v3w55t^=gJZsiNbXXCQ$8J4)cN9^uklCoNn^<ITatiQ#R1fb_
+zMZCnfD;2>GS_2)}R?%Jw5gD++ooS3`3eV3xje<&w3^A>dA*hK(cD{d?5PurGfVwo)
+z|5Z#;smqz|w?@Z0?X~tXY<mrlh&SVH3!`h(&o9(cui?4a;}qc$Sk%X&e^0T$z`Ixp
+z$}%vjfZIK_TnOPYo2!C2JKtqh<h~fN2VEohh}w!MY_D;=c&Ls<FF0M|0~L#SgWoG_
+z%xKFyZc*bM>5EzGC%k%?t5hGDKbRx+a|!HGb5RD_A+?|S*B6T@h;szz(?#8^BW8cN
+zKV+bK_^Z?}@E<;ibCVv52y{cn^s`rt-{Z0)%BfQM@Zv}fl~U9A?jSdEG9@>&Cma!{
+z1?nApVqnYJC1#+BW~Z7RcL2G)i0SsRC@Q3%U^nez@@W-63SE)c;oNgmJbOOn{sn)L
+z=Qn3fzL8?y<a-t7T=#h8Uq8jJ$bzqqxy++_TvyGQWF=4)UsCZb!WZgTX#ER&^_zwa
+I^w1giA4*B6_W%F@
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/playwright-full.log b/logs/phase_1_1_2_3_13/playwright-full.log
+new file mode 100644
+index 0000000..4ca7751
+--- /dev/null
++++ b/logs/phase_1_1_2_3_13/playwright-full.log
+@@ -0,0 +1,225 @@
++
++Running 42 tests using 2 workers
++
++  ok  2 [desktop-chrome] › e2e\auth-and-roles.spec.ts:13:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should navigate to dedicated split-screen auth portal and toggle between student and email login (13.8s)
++  ok  1 [desktop-chrome] › e2e\auth-and-roles.spec.ts:27:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should enter as a guest learner and navigate to student dashboard (14.4s)
++  ok  3 [desktop-chrome] › e2e\auth-and-roles.spec.ts:45:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should render administrator login portal with security warning and role boundary (828ms)
++  ok  4 [desktop-chrome] › e2e\auth-and-roles.spec.ts:58:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should load multiplayer classroom arena view and accept session code input (850ms)
++  ok  5 [desktop-chrome] › e2e\auth-and-roles.spec.ts:69:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should access data deletion screen and allow DPDP compliance data purging (909ms)
++  ok  7 [desktop-chrome] › e2e\security-verification.spec.ts:19:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected (1.7s)
++  x   6 [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.2s)
++  ok  8 [desktop-chrome] › e2e\security-verification.spec.ts:44:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-02: Missing or whitespace-only credentials must be rejected without server submission (5.8s)
++  ok  9 [desktop-chrome] › e2e\security-verification.spec.ts:59:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-03: Suspended student accounts must be denied access with an explicit suspension notice (2.8s)
++  ok 10 [desktop-chrome] › e2e\security-verification.spec.ts:74:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-04: Non-admin users cannot access the administrator dashboard workspace (840ms)
++  ok 11 [desktop-chrome] › e2e\security-verification.spec.ts:85:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-05: Classroom session join rejects nonexistent or invalid session codes (934ms)
++  ok 12 [desktop-chrome] › e2e\security-verification.spec.ts:98:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-06: Newly created classroom session has clean teams with zero synthetic participants (1.1s)
++  ok 13 [desktop-chrome] › e2e\security-verification.spec.ts:134:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-07: Plaintext temporary PIN is never stored in browser active session profile (1.1s)
++  ok 14 [desktop-chrome] › e2e\security-verification.spec.ts:170:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records (789ms)
++  ok 15 [desktop-chrome] › e2e\security-verification.spec.ts:181:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-09: Classroom Realtime broadcast never accepts forged complete session objects (1.0s)
++  ok 16 [desktop-chrome] › e2e\security-verification.spec.ts:197:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent (1.1s)
++  ok 17 [desktop-chrome] › e2e\security-verification.spec.ts:214:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately (1.1s)
++  ok 18 [desktop-chrome] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (1.1s)
++  ok 20 [desktop-chrome] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (1.6s)
++  x  19 [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (1.5s)
++  ok 22 [mobile-viewport] › e2e\auth-and-roles.spec.ts:13:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should navigate to dedicated split-screen auth portal and toggle between student and email login (1.2s)
++  ok 23 [mobile-viewport] › e2e\auth-and-roles.spec.ts:27:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should enter as a guest learner and navigate to student dashboard (1.2s)
++  ok 24 [mobile-viewport] › e2e\auth-and-roles.spec.ts:45:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should render administrator login portal with security warning and role boundary (706ms)
++  ok 25 [mobile-viewport] › e2e\auth-and-roles.spec.ts:58:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should load multiplayer classroom arena view and accept session code input (690ms)
++  ok 26 [mobile-viewport] › e2e\auth-and-roles.spec.ts:69:3 › Zirna STEM Studio — Authentication, RBAC & Persistence Suite › should access data deletion screen and allow DPDP compliance data purging (720ms)
++  x  21 [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
++  x  27 [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots (2.2s)
++  ok 28 [mobile-viewport] › e2e\security-verification.spec.ts:19:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-01: Universal PIN bypasses (student123, 123456, 1234) must be strictly rejected (1.9s)
++  ok 29 [mobile-viewport] › e2e\security-verification.spec.ts:59:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-03: Suspended student accounts must be denied access with an explicit suspension notice (1.1s)
++  ok 31 [mobile-viewport] › e2e\security-verification.spec.ts:74:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-04: Non-admin users cannot access the administrator dashboard workspace (685ms)
++  ok 30 [mobile-viewport] › e2e\security-verification.spec.ts:44:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-02: Missing or whitespace-only credentials must be rejected without server submission (1.6s)
++  ok 32 [mobile-viewport] › e2e\security-verification.spec.ts:85:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-05: Classroom session join rejects nonexistent or invalid session codes (845ms)
++  ok 33 [mobile-viewport] › e2e\security-verification.spec.ts:98:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-06: Newly created classroom session has clean teams with zero synthetic participants (959ms)
++  ok 35 [mobile-viewport] › e2e\security-verification.spec.ts:170:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-08: Data deletion screen clearly informs users that local wiping does not delete cloud records (718ms)
++  ok 34 [mobile-viewport] › e2e\security-verification.spec.ts:134:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-07: Plaintext temporary PIN is never stored in browser active session profile (979ms)
++  ok 36 [mobile-viewport] › e2e\security-verification.spec.ts:181:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-09: Classroom Realtime broadcast never accepts forged complete session objects (1.0s)
++  ok 37 [mobile-viewport] › e2e\security-verification.spec.ts:197:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-10: Tampered localStorage profile cannot spoof admin role when Supabase session is absent (1.1s)
++  ok 38 [mobile-viewport] › e2e\security-verification.spec.ts:214:3 › Phase 1.1 Critical Security & Access Control Verification › SEC-11: Multiplayer dev fallback evaluates all 7 problem answers accurately (928ms)
++  ok 39 [mobile-viewport] › e2e\suite.spec.ts:4:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should load the Hub with MEC layout, all 7 modules and branding (950ms)
++  ok 41 [mobile-viewport] › e2e\suite.spec.ts:35:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should navigate into a module and return to Hub (1.4s)
++  x  40 [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword (2.1s)
++  x  42 [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module (5.8s)
++
++
++  1) [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
++
++    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
++
++       9 |   
++      10 |   // Full page screenshot of the entire MEC layout
++    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
++         |   ^
++      12 |
++      13 |   // Above the fold hero screenshot
++      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\screenshot.spec.ts:11:3
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-desktop-chrome\error-context.md
++
++  2) [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++
++    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
++        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
++        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
++
++    Call log:
++      - waiting for getByRole('button', { name: /All Modules/i })
++
++
++      25 |
++      26 |     // Switch back to All Modules before searching
++    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
++         |                                                              ^
++      28 |
++      29 |     // Search filter for optics
++      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:27:62
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-desktop-chrome\error-context.md
++
++  3) [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByPlaceholder('Search games, concepts, topics')
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
++      - waiting for getByPlaceholder('Search games, concepts, topics')
++
++
++      57 |     // Search for abacus
++      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
++    > 59 |     await expect(searchInput).toBeVisible();
++         |                               ^
++      60 |     await searchInput.fill('abacus');
++      61 |
++      62 |     // Click abacus result inside command palette modal
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:59:31
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-desktop-chrome\error-context.md
++
++  4) [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ─────────
++
++    Error: EPERM: operation not permitted, open 'C:\Users\rspac\.gemini\antigravity\brain\2b9ae591-1764-4959-8661-734828438db0\mec_layout_full.png'
++
++       9 |   
++      10 |   // Full page screenshot of the entire MEC layout
++    > 11 |   await page.screenshot({ path: `${outDir}/mec_layout_full.png`, fullPage: true });
++         |   ^
++      12 |
++      13 |   // Above the fold hero screenshot
++      14 |   await page.screenshot({ path: `${outDir}/mec_layout_hero.png`, fullPage: false });
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\screenshot.spec.ts:11:3
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\screenshot-capture-MEC-layout-retro-screenshots-mobile-viewport\error-context.md
++
++  5) [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++
++    Error: locator.click: Error: strict mode violation: getByRole('button', { name: /All Modules/i }) resolved to 2 elements:
++        1) <button class="px-3.5 py-1.5 rounded-md text-xs font-mono font-bold border-2 border-black transition-all cursor-pointer bg-white hover:bg-[#FFF9E6] text-slate-800">…</button> aka getByRole('button', { name: 'All Modules7' })
++        2) <button class="flex items-center gap-1.5 px-3 py-1 rounded bg-black hover:bg-slate-800 text-white font-mono font-bold text-xs transition-colors cursor-pointer">…</button> aka getByRole('button', { name: 'Show All Modules' })
++
++    Call log:
++      - waiting for getByRole('button', { name: /All Modules/i })
++
++
++      25 |
++      26 |     // Switch back to All Modules before searching
++    > 27 |     await page.getByRole('button', { name: /All Modules/i }).click();
++         |                                                              ^
++      28 |
++      29 |     // Search filter for optics
++      30 |     const searchInput = page.getByPlaceholder('Search in modules...');
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:27:62
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-ba11a-category-and-search-keyword-mobile-viewport\error-context.md
++
++  6) [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++
++    Error: expect(locator).toBeVisible() failed
++
++    Locator: getByPlaceholder('Search games, concepts, topics')
++    Expected: visible
++    Timeout: 5000ms
++    Error: element(s) not found
++
++    Call log:
++      - Expect "toBeVisible" getByPlaceholder('Search games, concepts, topics') with timeout 5000ms
++      - waiting for getByPlaceholder('Search games, concepts, topics')
++
++
++      57 |     // Search for abacus
++      58 |     const searchInput = page.getByPlaceholder('Search games, concepts, topics');
++    > 59 |     await expect(searchInput).toBeVisible();
++         |                               ^
++      60 |     await searchInput.fill('abacus');
++      61 |
++      62 |     // Click abacus result inside command palette modal
++        at C:\Users\rspac\Documents\project\fraction-zirna-game\e2e\suite.spec.ts:59:31
++
++    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\test-failed-1.png
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
++    test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\video.webm
++    ────────────────────────────────────────────────────────────────────────────────────────────────
++
++    Error Context: test-results\suite-Zirna-STEM-Studio-Hu-93c0d--palette-and-jump-to-module-mobile-viewport\error-context.md
++
++  6 failed
++    [desktop-chrome] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ───────────
++    [desktop-chrome] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++    [desktop-chrome] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++    [mobile-viewport] › e2e\screenshot.spec.ts:3:1 › capture MEC layout retro screenshots ──────────
++    [mobile-viewport] › e2e\suite.spec.ts:18:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should filter modules by category and search keyword 
++    [mobile-viewport] › e2e\suite.spec.ts:51:3 › Zirna STEM Studio Hub (MEC Layout) & Navigation Suite › should toggle command palette and jump to module 
++  36 passed (55.5s)
+diff --git a/logs/phase_1_1_2_3_13/test-concurrency-pg.log b/logs/phase_1_1_2_3_13/test-concurrency-pg.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e0214a1136c32a3946e6a4b7e7f834862f355d1
+GIT binary patch
+literal 10166
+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
+UYUmeR^!Hd-GJo!yv)^I-0}5MUEdT%j
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/test-dashboard.log b/logs/phase_1_1_2_3_13/test-dashboard.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..574bcf532d115e3b82b5d0d12170fc3138deb14e
+GIT binary patch
+literal 1872
+zcmb`IOK%fF5QO`T#El;?$AEA!2_{mcAS@CIBnS~E96%iG^&?K!Udy}KB0nCeuV+UK
+zc{n*BYwUUS^i)@Mw}1b7Xb<d_1smJa`j%N`Q!8w4ExXigsaaq1(tc=F*~ng7+qUhw
+zMq9VoDfPW?L)n#fW&_>s>)z0k=ec%<vI{!TbTYMtZj|=yhC3}=$r78fMkY@Up7d6!
+zw`X=P54^xQ@K3O>_Rc=pv32!U&pz9ceW+)rcBr$DT0IKEPJ|P*U?LL6j>fJ=M|+3Y
+zVhQ%;7F@iPxCu3qge%C`H@()CP0zl&XXbCkXj`xDYp1K*mGBfEbyY_U3qi4**c<)A
+zex?sxms+n~i!;qG9aW*(N;h-aVH3pcRKE-D^zEnbG?rV^w9uPD)^k?|uIIWr)E+p<
+z2E64`lbpD)$IkQScy>IVgc%i=wKteX@gUupp>L-3sb?3+r;c=>Z{j}Cz=~*sPC-db
+zh1PgU_!qKaXQUnCAqui|>gaE02kl|3$uwd|wapRkdW6TiS4jhyy3h?UoNF|-6Ojb*
+z4+E1LWhv!(aV30c8T3tlXHq|i>0GvOjo$x*ubb5Um;bvXe&G@Kgpzy!bBu|MN$Wy$
+z_=i)vNFkN4+Hr=Dq%a)<Z)9E6A!hkNUeK?S_S8GNuf-1vH}ybv@_y_9n>Fir1n*@(
+zbHCANNA=fotZVsAeGg?S)k|<KCi=}34Lru|in(_;;<0W~MY;Tqg`J3C9)ENmDvO9F
+zzE{aQ@_V0nUV1!7HBU2nOFZEdUa0|m!+3fZwz1`eC^AQYbzaAdHlrFDtj8Lmx}uln
+zoh{k1yREM9<Q`SC=ZLBGs}+alvE#wb^_~UhmiFU63pqtUqju<*xlX7j;)!v=MBj6!
+z5buB2KfWg#WNGTo^zE6mvJ?mO;ysOpzeWWP?WxxM%cXpaxwEBzmZVs`6}uyT{{W29
+BJfZ*q
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/test-security-db.log b/logs/phase_1_1_2_3_13/test-security-db.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..41b2900cdd228096c807830bde8ef0f72ad7b78f
+GIT binary patch
+literal 24594
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/test-security-edge.log b/logs/phase_1_1_2_3_13/test-security-edge.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d3ae29313070b1551d80973e230b3e16d3b829d
+GIT binary patch
+literal 2076
+zcmbuAOK;Oa6ou~^i5)*+)CC2JKp!9w5(tZw(nX=7bOS<_<0MUKoD|z>X%T-N_|6?W
+zNu#K(ge=?Rnfp5DKK%F3UAtqiEm+?QOD(g?j%{osYuP2Mf>p}8v<Y98_3VwU*<)Mh
+zUPDVeCC`^UduUJ4klY13J?q*L&&I<DyIsBmvYE@BB3as#sbq^NCU~5WqVZ7TF}Lr?
+z%bxC6eg*qtJNC&wSc2t!`)pgbTdxkR&Dlr3?uB4`HUNv_3?9EQY_Q&{;|%t0!F#a#
+zobP(v6C1kbTW6=5vK8<cIVh2hF*OkecD~{_A+CM<=DymtjmH-3t;3PHsPHOYMyy&y
+zIN?2T*~s6rxH_;rLQ6iCA!Y5%;}gD;D`xSKcNdw|r31_kIM3|FHB&GRIZdWM6QbQ=
+zrw6_Qqy=(9b3Kv`N0Q<x_qbY)M|>%JEvzf50xQ>XojJ38EEL!gvRPc>C)$g+f_2#G
+zdxWu~Wd97^jQvB_<2qlmCx(W+FKeb$-^)?$QZ4Pd>?G)kq37H=IEK#jDesgTkC<|N
+zb^T1thZ=3LU#w3(k`D4c^mmYZ#ICYY+PUlNTiw-h?q->jY_Q+8bj;y7n(D53jmqmU
+zMLU_Zx*T0%2S~raf-hEEtZ}gvJa@tr><4j)(GxVpW8~t<SyXo`3l}_(LC^-x866aB
+zs>54)0hEe(fIWFytoL;~aP!7o#QOT5Tx7(f`7?4n5vRIF^_i2U%5yX8lb-!#S2dG)
+z{K|fuUh3Huc2xn&mMU$`>B@~LHtT+Ga=korVragW)r+IL(pB54u-wsfc~<x?JO|gI
+zxjGX9c@hJf3~_SYrXQZ(GWy#^JJ06o5;j*s*~~2EBL0~oH;X;8SYdrfH>5UW4KDA6
+zS*Jg9WP32FSsed$i`}^BIl#K+kDjGZYk5_N=ntrgq|Vn_%w^1*`aI*(SBbXfi7adK
+zMXd(2GF;SCS|`gqsRM;g_dd3AuM1U!YV?K25NlMDnlt)iH*v=PeZV{zgIe_vwH{7w
+F{sXzJVO;<K
+
+literal 0
+HcmV?d00001
+
+diff --git a/logs/phase_1_1_2_3_13/tsc.log b/logs/phase_1_1_2_3_13/tsc.log
+new file mode 100644
+index 0000000..29260dd
+--- /dev/null
++++ b/logs/phase_1_1_2_3_13/tsc.log
+@@ -0,0 +1 @@
++tsc --noEmit exit code: 0
+diff --git a/scripts/db-security-tests.mjs b/scripts/db-security-tests.mjs
+index 87f0c19..549ad21 100644
+--- a/scripts/db-security-tests.mjs
++++ b/scripts/db-security-tests.mjs
+@@ -2448,6 +2448,9 @@ async function createMigrationTestDb(upToFile = null) {
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
+     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
++
++    // Advance chronological migration state back to 20261127020000 (Phase 1.1.2.3.13) before remaining tests
++    await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, '20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql'), 'utf8'));
+   });
+ 
+   // Test 76: Lock Hierarchy Verification
+@@ -2942,6 +2945,187 @@ async function createMigrationTestDb(upToFile = null) {
+       'submit_classroom_score must lock classroom_problems FOR SHARE -> student_activity_attempts FOR UPDATE -> profiles FOR UPDATE -> student_sessions FOR SHARE');
+   });
+ 
++  // Phase 1.1.2.3.13: Administrative XP Accounting Zero-Floor Parity & ACL Hardening Tests
++  async function getStudentXpState(studentId) {
++    const res = await db.query(`
++      SELECT p.points,
++             COALESCE((SELECT SUM(l.xp_awarded) FROM public.xp_award_ledger l WHERE l.student_id = p.id), 0)::int AS ledger_sum
++      FROM public.profiles p
++      WHERE p.id = $1;
++    `, [studentId]);
++    return res.rows[0];
++  }
++
++  async function resetStudentBalanceTo(studentId, targetPoints, tag) {
++    await db.exec(`SELECT public.run_xp_reconciliation('${tag}-pre');`);
++    const st = await getStudentXpState(studentId);
++    let cur = Number(st.points);
++    while (cur < targetPoints) {
++      const step = Math.min(200, targetPoints - cur);
++      await asRole(db, 'authenticated', IDS.admin, () =>
++        db.query(`SELECT public.admin_adjust_student_xp($1, $2, 'Test balance setup');`, [studentId, step]));
++      cur += step;
++    }
++    while (cur > targetPoints) {
++      const step = Math.max(-500, targetPoints - cur);
++      await asRole(db, 'authenticated', IDS.admin, () =>
++        db.query(`SELECT public.admin_adjust_student_xp($1, $2, 'Test balance setup');`, [studentId, step]));
++      cur += step;
++    }
++    const synced = await getStudentXpState(studentId);
++    assert(Number(synced.points) === targetPoints && Number(synced.ledger_sum) === targetPoints,
++      `Setup balance mismatch for ${studentId}: expected ${targetPoints}, got ${JSON.stringify(synced)}`);
++  }
++
++  await runTest('TEST-XP-ADJ-01', 'XP-ADJ-01: Positive adjustment from 100 (+50 -> 150) & 0 (+50 -> 50) maintains ledger parity + audit log', async () => {
++    await resetStudentBalanceTo(IDS.studentD, 0, 'adj01a');
++    const okZero = (await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_adjust_student_xp($1, 50, 'Zero balance reward') AS ok;`, [IDS.studentD]))).rows[0].ok;
++    assert(okZero === true, 'Positive adjustment from zero must return true');
++    const stZero = await getStudentXpState(IDS.studentD);
++    assert(Number(stZero.points) === 50 && Number(stZero.ledger_sum) === 50, `Expected 50/50 after 0 + 50, got ${JSON.stringify(stZero)}`);
++
++    await resetStudentBalanceTo(IDS.studentD, 100, 'adj01b');
++    const ok100 = (await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_adjust_student_xp($1, 50, 'Olympiad milestone') AS ok;`, [IDS.studentD]))).rows[0].ok;
++    assert(ok100 === true, 'Positive adjustment from 100 must return true');
++    const st100 = await getStudentXpState(IDS.studentD);
++    assert(Number(st100.points) === 150 && Number(st100.ledger_sum) === 150, `Expected 150/150 after 100 + 50, got ${JSON.stringify(st100)}`);
++
++    const latestAudit = (await db.query(`
++      SELECT details FROM public.admin_audit_logs
++      WHERE action = 'STUDENT_XP_ADJUSTED' AND target_resource LIKE '%${IDS.studentD}%'
++      ORDER BY created_at DESC, id DESC LIMIT 1;
++    `)).rows[0]?.details || '';
++    assert(latestAudit.includes('Requested XP delta: 50') && latestAudit.includes('Applied XP delta: 50'),
++      `Audit log must record requested and applied delta 50: ${latestAudit}`);
++  });
++
++  await runTest('TEST-XP-ADJ-02', 'XP-ADJ-02: Negative adjustment within balance (100 - 50 -> 50) writes -50 ledger & audit', async () => {
++    await resetStudentBalanceTo(IDS.studentD, 100, 'adj02');
++    const ok = (await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_adjust_student_xp($1, -50, 'Score correction') AS ok;`, [IDS.studentD]))).rows[0].ok;
++    assert(ok === true, 'Negative adjustment within balance must return true');
++    const st = await getStudentXpState(IDS.studentD);
++    assert(Number(st.points) === 50 && Number(st.ledger_sum) === 50, `Expected 50/50, got ${JSON.stringify(st)}`);
++
++    const latestLedg = (await db.query(`
++      SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
++    `, [IDS.studentD])).rows[0].xp_awarded;
++    assert(Number(latestLedg) === -50, `Ledger entry must record -50, got ${latestLedg}`);
++  });
++
++  await runTest('TEST-XP-ADJ-03', 'XP-ADJ-03: Negative adjustment exceeding balance (100 - 200 -> 0) clamps ledger to -100 & logs requested vs applied', async () => {
++    await resetStudentBalanceTo(IDS.studentD, 100, 'adj03');
++    const ok = (await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_adjust_student_xp($1, -200, 'Duplicate credit reversal') AS ok;`, [IDS.studentD]))).rows[0].ok;
++    assert(ok === true, 'Floored negative adjustment must return true');
++    const st = await getStudentXpState(IDS.studentD);
++    assert(Number(st.points) === 0 && Number(st.ledger_sum) === 0, `Expected 0/0 after 100 - 200 clamp, got ${JSON.stringify(st)}`);
++
++    const latestLedg = (await db.query(`
++      SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
++    `, [IDS.studentD])).rows[0].xp_awarded;
++    assert(Number(latestLedg) === -100, `Ledger entry must record effective delta -100 (never -200), got ${latestLedg}`);
++
++    const latestAudit = (await db.query(`
++      SELECT details FROM public.admin_audit_logs
++      WHERE action = 'STUDENT_XP_ADJUSTED' AND target_resource LIKE '%${IDS.studentD}%'
++      ORDER BY created_at DESC, id DESC LIMIT 1;
++    `)).rows[0]?.details || '';
++    assert(latestAudit.includes('Requested XP delta: -200') && latestAudit.includes('Applied XP delta: -100'),
++      `Audit log must show Requested -200 vs Applied -100: ${latestAudit}`);
++  });
++
++  await runTest('TEST-XP-ADJ-04', 'XP-ADJ-04: Negative adjustment at zero balance (0 - 500 -> 0) writes applied delta 0 & preserves 0/0 parity', async () => {
++    await resetStudentBalanceTo(IDS.studentD, 0, 'adj04');
++    const ok = (await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_adjust_student_xp($1, -500, 'Zero balance deduction test') AS ok;`, [IDS.studentD]))).rows[0].ok;
++    assert(ok === true, 'Zero-floor adjustment at 0 balance must return true');
++    const st = await getStudentXpState(IDS.studentD);
++    assert(Number(st.points) === 0 && Number(st.ledger_sum) === 0, `Expected 0/0 after 0 - 500, got ${JSON.stringify(st)}`);
++
++    const latestLedg = (await db.query(`
++      SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
++    `, [IDS.studentD])).rows[0].xp_awarded;
++    assert(Number(latestLedg) === 0, `Ledger entry must record applied delta 0 (never -500), got ${latestLedg}`);
++
++    const latestAudit = (await db.query(`
++      SELECT details FROM public.admin_audit_logs
++      WHERE action = 'STUDENT_XP_ADJUSTED' AND target_resource LIKE '%${IDS.studentD}%'
++      ORDER BY created_at DESC, id DESC LIMIT 1;
++    `)).rows[0]?.details || '';
++    assert(latestAudit.includes('Requested XP delta: -500') && latestAudit.includes('Applied XP delta: 0'),
++      `Audit log must show Requested -500 vs Applied 0: ${latestAudit}`);
++  });
++
++  await runTest('TEST-XP-ADJ-05', 'XP-ADJ-05: Non-student targets (teacher, admin, missing) & non-admin callers (teacher, student, anon) rejected with zero mutations', async () => {
++    const ledgerCountBefore = Number((await db.query(`SELECT COUNT(*)::int AS cnt FROM public.xp_award_ledger;`)).rows[0].cnt);
++    await expectError(
++      () => asRole(db, 'authenticated', IDS.admin, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.teacherActive}', 50, 'Invalid teacher target');`)),
++      /Only student accounts can receive XP adjustments/i,
++      'Teacher profile target must be rejected'
++    );
++    await expectError(
++      () => asRole(db, 'authenticated', IDS.admin, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.adminTarget}', 50, 'Invalid admin target');`)),
++      /Only student accounts can receive XP adjustments/i,
++      'Admin profile target must be rejected'
++    );
++    await expectError(
++      () => asRole(db, 'authenticated', IDS.admin, () => db.query(`SELECT public.admin_adjust_student_xp('00000000-0000-4000-8000-000000000099', 50, 'Missing');`)),
++      /Student profile not found/i,
++      'Nonexistent target must be rejected'
++    );
++    await expectError(
++      () => asRole(db, 'authenticated', IDS.studentA, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentD}', 50, 'Self credit');`), sessTokA),
++      /Administrative privileges required/i,
++      'Student caller must be rejected'
++    );
++    await expectError(
++      () => asRole(db, 'anon', null, () => db.query(`SELECT public.admin_adjust_student_xp('${IDS.studentD}', 50, 'Anon credit');`)),
++      /permission denied/i,
++      'Anon caller must fail at EXECUTE ACL'
++    );
++    const ledgerCountAfter = Number((await db.query(`SELECT COUNT(*)::int AS cnt FROM public.xp_award_ledger;`)).rows[0].cnt);
++    assert(ledgerCountAfter === ledgerCountBefore, 'Rejected calls must write 0 ledger rows');
++  });
++
++  await runTest('TEST-ACL-01', 'ACL-01: admin_update_user_status and hardened SECURITY DEFINER RPCs revoke PUBLIC/anon EXECUTE while preserving admin authorization', async () => {
++    const targets = [
++      'public.admin_update_user_status(uuid,text,text)',
++      'public.admin_adjust_student_xp(uuid,integer,text)',
++      'public.admin_terminate_session(uuid,text)',
++      'public.admin_update_user_role(uuid,public.user_role_type,text)',
++      'public.create_classroom_session(text,text,text,public.session_game_mode,public.session_difficulty_tier,integer,uuid)',
++    ];
++    for (const sig of targets) {
++      const priv = (await db.query(`
++        SELECT has_function_privilege('public', $1::regprocedure, 'EXECUTE') AS pub_exec,
++               has_function_privilege('anon', $1::regprocedure, 'EXECUTE') AS anon_exec,
++               has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') AS auth_exec;
++      `, [sig])).rows[0];
++      assert(priv.pub_exec === false, `${sig} must NOT grant EXECUTE to PUBLIC`);
++      assert(priv.anon_exec === false, `${sig} must NOT grant EXECUTE to anon`);
++      assert(priv.auth_exec === true, `${sig} must grant EXECUTE to authenticated`);
++    }
++
++    await expectError(
++      () => asRole(db, 'anon', null, () => db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'suspended', 'Anon check');`)),
++      /permission denied/i,
++      'Anon must get permission denied on admin_update_user_status'
++    );
++    await expectError(
++      () => asRole(db, 'authenticated', IDS.studentA, () => db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'suspended', 'Non-admin check');`), sessTokA),
++      /Administrative privileges required/i,
++      'Non-admin authenticated user must be denied by is_admin()'
++    );
++    const adminOk = (await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'suspended', 'ACL authorized admin verification') AS ok;`))).rows[0].ok;
++    assert(adminOk === true, 'Authorized admin must succeed on admin_update_user_status');
++    await asRole(db, 'authenticated', IDS.admin, () =>
++      db.query(`SELECT public.admin_update_user_status('${IDS.studentD}', 'active', 'Restore studentD after ACL verification');`));
++  });
++
+   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
+   await db.close();
+   if (failed > 0) process.exit(1);
+diff --git a/scripts/postgres-concurrency-tests.mjs b/scripts/postgres-concurrency-tests.mjs
+index 662dae4..d62b3b8 100644
+--- a/scripts/postgres-concurrency-tests.mjs
++++ b/scripts/postgres-concurrency-tests.mjs
+@@ -55,6 +55,7 @@ const discoveredTests = [
+   { id: 'PG-16', title: 'Concurrent student-session revocation vs attempt issuance and solo completion' },
+   { id: 'PG-17', title: 'Concurrent student-session revocation vs classroom submit_classroom_score() serialization' },
+   { id: 'PG-18', title: 'Concurrent activity eligibility update vs issue_learning_attempt() and record_learning_activity() (lock-order alignment)' },
++  { id: 'PG-19', title: 'Concurrent admin_adjust_student_xp() vs run_xp_reconciliation() (+ deterministic internal-window barrier & negative floor parity)' },
+ ];
+ 
+ function parseRpc(val) {
+@@ -1141,6 +1142,95 @@ async function runRealConcurrencySuite(url) {
+     }
+   });
+ 
++  await test('PG-19', 'Concurrent admin_adjust_student_xp() vs run_xp_reconciliation() (+ deterministic internal-window barrier & negative floor parity)', async (cA, cB, mon, { pidA, pidB }) => {
++    const targetStudent = TEST_IDS.studentB;
++    await mon.query(`SELECT public.run_xp_reconciliation('pg19-pre');`);
++    const initialRow = (await mon.query(`SELECT points FROM public.profiles WHERE id = $1;`, [targetStudent])).rows[0];
++    let cur = Number(initialRow.points);
++
++    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.admin });
++    await setAuthContext(cB, { role: 'service_role' });
++
++    // Normalize studentB to exact 100 XP / 100 ledger points
++    while (cur < 100) {
++      const step = Math.min(200, 100 - cur);
++      await cA.query(`SELECT public.admin_adjust_student_xp($1, $2, 'PG-19 normalize balance');`, [targetStudent, step]);
++      cur += step;
++    }
++    while (cur > 100) {
++      const step = Math.max(-500, 100 - cur);
++      await cA.query(`SELECT public.admin_adjust_student_xp($1, $2, 'PG-19 normalize balance');`, [targetStudent, step]);
++      cur += step;
++    }
++
++    await mon.query(`
++      CREATE OR REPLACE FUNCTION public._test_admin_xp_barrier()
++      RETURNS TRIGGER LANGUAGE plpgsql AS $$
++      BEGIN
++        IF NEW.source = 'admin_adjustment'
++           AND NEW.completion_id LIKE 'adj_%'
++           AND NEW.student_id = '${TEST_IDS.studentB}'::uuid THEN
++          PERFORM pg_advisory_xact_lock(9999, 19);
++        END IF;
++        RETURN NEW;
++      END;
++      $$;
++      DROP TRIGGER IF EXISTS trg_test_admin_xp_barrier ON public.xp_award_ledger;
++      CREATE TRIGGER trg_test_admin_xp_barrier
++        AFTER INSERT ON public.xp_award_ledger
++        FOR EACH ROW EXECUTE FUNCTION public._test_admin_xp_barrier();
++    `);
++
++    try {
++      // 1. Forward barrier order: admin_adjust_student_xp(-200 on 100 balance -> applied -100) pauses AFTER ledger insert BEFORE profile update;
++      //    reconciliation enters concurrently and safely blocks on exclusive XP barrier (1001, 1) without deadlock.
++      await mon.query(`SELECT pg_advisory_lock(9999, 19);`);
++      const aAdjFwd = cA.query(`SELECT public.admin_adjust_student_xp($1, -200, 'PG-19 forward floor barrier') AS ok;`, [targetStudent]).then((r) => r.rows[0].ok);
++      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 9999, objId: 19 });
++
++      const bRecFwd = cB.query(`SELECT public.run_xp_reconciliation('pg19-fwd') AS res;`).then((r) => parseRpc(r.rows[0].res));
++      await waitForBackendLockWait(mon, pidB, { lockType: 'advisory', classId: 1001, objId: 1 });
++
++      await mon.query(`SELECT pg_advisory_unlock(9999, 19);`);
++      const [fwdOk, fwdRec] = await Promise.all([aAdjFwd, bRecFwd]);
++      if (fwdOk !== true || !fwdRec.success || Number(fwdRec.adjustmentsWritten) !== 0) {
++        throw new Error(`PG-19 forward mismatch: adj=${fwdOk}, rec=${JSON.stringify(fwdRec)}`);
++      }
++
++      const stAfterFwd = (await mon.query(`
++        SELECT p.points, COALESCE(SUM(l.xp_awarded), 0)::int AS ledger_sum
++        FROM public.profiles p LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
++        WHERE p.id = $1 GROUP BY p.id, p.points;
++      `, [targetStudent])).rows[0];
++      if (Number(stAfterFwd.points) !== 0 || Number(stAfterFwd.ledger_sum) !== 0) {
++        throw new Error(`PG-19 forward parity/floor failed: ${JSON.stringify(stAfterFwd)}`);
++      }
++
++      // 2. Reverse order: reconciliation holds exclusive (1001, 1) first -> admin_adjust_student_xp(+100 then -200 -> 0) waits cleanly and preserves parity
++      await cA.query(`SELECT public.admin_adjust_student_xp($1, 100, 'PG-19 restore 100 for reverse check');`, [targetStudent]);
++
++      await cB.query('BEGIN;');
++      await cB.query(`SELECT public.run_xp_reconciliation('pg19-rev');`);
++      const aAdjRev = cA.query(`SELECT public.admin_adjust_student_xp($1, -200, 'PG-19 reverse floor check') AS ok;`, [targetStudent]).then((r) => r.rows[0].ok);
++      await waitForBackendLockWait(mon, pidA, { lockType: 'advisory', classId: 1001, objId: 1 });
++      await cB.query('COMMIT;');
++
++      if ((await aAdjRev) !== true) throw new Error('PG-19 reverse admin_adjust_student_xp failed');
++
++      const mismatch = await mon.query(`
++        SELECT p.id, p.points, COALESCE(SUM(l.xp_awarded), 0)::int AS ledger_sum
++        FROM public.profiles p LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
++        WHERE p.role = 'student' GROUP BY p.id, p.points HAVING p.points != COALESCE(SUM(l.xp_awarded), 0);
++      `);
++      if (mismatch.rows.length > 0) {
++        throw new Error(`PG-19 final parity check failed: ${JSON.stringify(mismatch.rows)}`);
++      }
++    } finally {
++      try { await mon.query(`SELECT pg_advisory_unlock_all();`); } catch {}
++      await mon.query(`DROP TRIGGER IF EXISTS trg_test_admin_xp_barrier ON public.xp_award_ledger; DROP FUNCTION IF EXISTS public._test_admin_xp_barrier();`);
++    }
++  });
++
+   await Promise.all([clientA.end(), clientB.end(), clientMon.end()]);
+ 
+   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})`);
+@@ -1148,12 +1238,13 @@ async function runRealConcurrencySuite(url) {
+ }
+ 
+ async function main() {
++  const redactedUrl = DB_URL.replace(/:[^:@/]+@/, ':***@');
+   const check = await checkConnection(DB_URL);
+   if (!check.available) {
+     console.log('='.repeat(80));
+     console.log('REAL POSTGRESQL CONCURRENCY & AUTHORIZATION-STATE TEST SUITE');
+     console.log('='.repeat(80));
+-    console.log(`[ENVIRONMENT AUDIT] Target Database URL: ${DB_URL}`);
++    console.log(`[ENVIRONMENT AUDIT] Target Database URL: ${redactedUrl}`);
+     console.log(`[ENVIRONMENT AUDIT] Connection Error: ${check.error} (Code: ${check.code || 'N/A'})`);
+     console.log(`[ENVIRONMENT AUDIT] Docker Daemon: Unavailable / Offline in current execution environment.`);
+     console.log(`[ENVIRONMENT AUDIT] Status: Live PostgreSQL server not reachable on port 5432.\n`);
+diff --git a/supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql b/supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql
+new file mode 100644
+index 0000000..2d6e28c
+--- /dev/null
++++ b/supabase/migrations/20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql
+@@ -0,0 +1,115 @@
++-- ==============================================================================
++-- Migration: 20261127020000_phase_1_1_2_3_13_admin_xp_accounting_and_acl_hardening.sql
++-- Phase: 1.1.2.3.13 — Administrative XP Accounting Integrity & Final ACL Hardening
++--
++-- Narrowly scoped remediations:
++-- 1. Fix admin_adjust_student_xp() accounting & role validation:
++--    - Preserves shared XP reconciliation advisory barrier pg_advisory_xact_lock_shared(1001, 1)
++--      before acquiring profiles FOR UPDATE.
++--    - Verifies target profile exists and has role = 'student'.
++--    - Computes zero-floored effective adjustment (v_applied_delta = v_new_points - v_current_points)
++--      and writes v_applied_delta (never unbounded p_delta) to BOTH xp_award_ledger and profiles.points.
++--    - Records both requested p_delta and applied v_applied_delta in admin_audit_logs.details.
++-- 2. Harden SECURITY DEFINER execute ACLs:
++--    - Revokes unintended PUBLIC / anon EXECUTE privileges on admin_update_user_status(),
++--      admin_adjust_student_xp(), admin_terminate_session(), admin_update_user_role(),
++--      and create_classroom_session(), granting EXECUTE strictly to authenticated.
++--    - Preserves internal IF NOT public.is_admin() enforcement and all existing concurrency locks.
++-- ==============================================================================
++
++-- 1. Fix administrative XP adjustment accounting with zero-floor ledger parity
++CREATE OR REPLACE FUNCTION public.admin_adjust_student_xp(
++  p_student_id UUID,
++  p_delta INT,
++  p_reason TEXT
++)
++RETURNS boolean
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = public, pg_temp
++AS $$
++DECLARE
++  v_target RECORD;
++  v_now TIMESTAMPTZ := clock_timestamp();
++  v_current_points INTEGER;
++  v_new_points INTEGER;
++  v_applied_delta INTEGER;
++BEGIN
++  IF NOT public.is_admin() THEN
++    RAISE EXCEPTION 'Access Denied: Administrative privileges required.';
++  END IF;
++
++  IF p_delta IS NULL OR p_delta < -500 OR p_delta > 200 THEN
++    RAISE EXCEPTION 'XP adjustment delta out of allowed bounds (-500 to 200).';
++  END IF;
++
++  -- Preserve shared XP reconciliation barrier prior to locking profiles/ledger
++  PERFORM pg_advisory_xact_lock_shared(1001, 1);
++
++  SELECT id, display_name, points, role INTO v_target
++  FROM public.profiles
++  WHERE id = p_student_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RAISE EXCEPTION 'Student profile not found.';
++  END IF;
++
++  IF v_target.role IS DISTINCT FROM 'student' THEN
++    RAISE EXCEPTION 'Only student accounts can receive XP adjustments (target role: %).', v_target.role;
++  END IF;
++
++  v_current_points := GREATEST(0, COALESCE(v_target.points, 0));
++  v_new_points := GREATEST(0, v_current_points + p_delta);
++  v_applied_delta := v_new_points - v_current_points;
++
++  INSERT INTO public.xp_award_ledger (
++    student_id, completion_id, module_id, activity_id, xp_awarded, source
++  ) VALUES (
++    p_student_id, 'adj_' || gen_random_uuid()::text, 'admin', 'manual-adjustment', v_applied_delta, 'admin_adjustment'
++  );
++
++  UPDATE public.profiles
++  SET points = v_new_points,
++      updated_at = v_now
++  WHERE id = p_student_id;
++
++  PERFORM public.log_admin_audit_event(
++    'STUDENT_XP_ADJUSTED',
++    format('Student: %s (%s)', v_target.display_name, p_student_id),
++    format(
++      'Requested XP delta: %s; Applied XP delta: %s (balance: %s -> %s). Reason: %s',
++      p_delta,
++      v_applied_delta,
++      v_current_points,
++      v_new_points,
++      COALESCE(p_reason, 'No reason provided.')
++    ),
++    'success'
++  );
++
++  RETURN true;
++END;
++$$;
++
++-- Reconcile any pre-existing historical ledger discrepancy before closing migration
++DO $$
++BEGIN
++  PERFORM public.run_xp_reconciliation('p112313');
++END $$;
++
++-- 2. Harden SECURITY DEFINER execute privileges (revoke PUBLIC & anon)
++REVOKE ALL ON FUNCTION public.admin_adjust_student_xp(UUID, INT, TEXT) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.admin_adjust_student_xp(UUID, INT, TEXT) TO authenticated;
++
++REVOKE ALL ON FUNCTION public.admin_update_user_status(UUID, TEXT, TEXT) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.admin_update_user_status(UUID, TEXT, TEXT) TO authenticated;
++
++REVOKE ALL ON FUNCTION public.admin_terminate_session(UUID, TEXT) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.admin_terminate_session(UUID, TEXT) TO authenticated;
++
++REVOKE ALL ON FUNCTION public.admin_update_user_role(UUID, public.user_role_type, TEXT) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.admin_update_user_role(UUID, public.user_role_type, TEXT) TO authenticated;
++
++REVOKE ALL ON FUNCTION public.create_classroom_session(TEXT, TEXT, TEXT, public.session_game_mode, public.session_difficulty_tier, INTEGER, UUID) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.create_classroom_session(TEXT, TEXT, TEXT, public.session_game_mode, public.session_difficulty_tier, INTEGER, UUID) TO authenticated;

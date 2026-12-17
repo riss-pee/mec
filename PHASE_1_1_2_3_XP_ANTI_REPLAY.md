@@ -1,0 +1,8 @@
+# ZIRNA STEM STUDIO — Phase 1.1.2.3 XP Anti-Replay & Activity Attempt Architecture
+
+1. **Authoritative Activity Registry:** `public.classroom_problems` stores canonical `module_id`, `expected_answer`, `points`, `max_attempts` (default 3), and `attempt_ttl_minutes` (default 30).
+2. **Server-Side Attempt Issuance (`issue_learning_attempt`):** Locks `profiles` `FOR UPDATE`, validates active student session, validates module/activity eligibility (and classroom session membership/assignment when `p_session_id` is present), expires stale attempts, rejects if already `'completed'` for that round/scope, reuses active unexpired `'issued'` attempts, and enforces `max_attempts`.
+3. **One-Time Answer Submission (`record_learning_activity`):** Accepts `(p_attempt_id, p_answer, p_completion_id)`. Locks `student_activity_attempts` `FOR UPDATE`, verifies ownership (`student_id = auth.uid()`), `status = 'issued'`, and `expires_at > now()`.
+4. **Incorrect Answer Accounting:** Incorrect answers transition the attempt to `'failed'`, record `0` XP and `score = 0` in `learning_activity`, and do **not** increment `daily_activity.challenges_count`, `daily_activity.minutes_spent`, `xp_award_ledger`, `profiles.points`, or `user_achievements`.
+5. **XP Award Ledger (`xp_award_ledger`):** Enforces `UNIQUE (attempt_id)` and `UNIQUE (student_id, completion_id)`.
+6. **Seven Multiplayer Modules:** All 7 modules (`FractionTeamChallenge`, `CollaborativeGridChallenge`, `TeamSymmetryChallenge`, `AbacusRelayChallenge`, `CoordinateDefenseChallenge`, `OpticsPredictionChallenge`, `NumberLineRaceChallenge`) call `submitTeamAnswer()` + `recordCompletedActivity()` (which invokes `issueLearningAttempt()` then `record_learning_activity()`) and display server-returned XP/correctness.

@@ -1,0 +1,17 @@
+﻿
+> fraction-zirna-suite@0.1.0 test:security:edge
+> node scripts/edge-function-tests.mjs
+
+=== ZIRNA STEM STUDIO — Phase 1.1.2 Edge Function & Module Contract Tests ===
+
+  [PASS] EDGE-01: student-auth Edge Function binds native session_id and checks all Auth API errors
+  [PASS] EDGE-02: admin-delete-user Edge Function confirms Auth deletion before service_role finalization
+  [PASS] MOD-01: All 7 multiplayer modules use { problemId, answer, submissionId } and await submitTeamAnswer
+  [PASS] AUTH-01: AuthModal demo quick-fill gated by isDevFallback without student123
+  [PASS] MOD-02: All 7 multiplayer modules use canonical attemptId and explicit mode: "classroom"
+  [PASS] MOD-03: submitTeamAnswer service enforces mandatory attemptId and session validation
+  [PASS] MOD-04: submitTeamAnswer enforces mandatory mode: 'classroom' and exact sessionId without fallback
+  [PASS] MOD-05: Post-submission session refresh failure preserves successful score and marks refresh failed
+
+Summary: 8 passed, 0 failed (Total: 8)
+

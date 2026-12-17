@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, X, ArrowRight, Layers, Sparkles } from 'lucide-react';
-import { MODULES_REGISTRY, ModuleInfo } from '../data/modulesRegistry';
+import { Search, X, ArrowRight, Layers } from 'lucide-react';
+import { MODULES_REGISTRY } from '../data/modulesRegistry';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -18,12 +18,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (isOpen) onClose();
-        else setQuery('');
-      }
       if (e.key === 'Escape' && isOpen) {
+        setQuery('');
         onClose();
       }
     };

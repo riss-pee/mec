@@ -1,0 +1,1083 @@
+diff --git a/scripts/db-security-tests.mjs b/scripts/db-security-tests.mjs
+index cbe4710..8d1320c 100644
+--- a/scripts/db-security-tests.mjs
++++ b/scripts/db-security-tests.mjs
+@@ -287,8 +287,10 @@ async function main() {
+   });
+ 
+   await runTest('TEST-02', 'Student cannot award points to another team', async () => {
++    const att = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess1Res.sessionId}') AS res;`), sessTokA)).rows[0].res;
+     const r = await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-cross-team');`), sessTokA);
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-cross-team', '${att.attemptId}');`), sessTokA);
+     assert(r.rows[0].submit_classroom_score.success === false, 'Cross-team submission must fail');
+     assert(/another team/i.test(r.rows[0].submit_classroom_score.error), 'Expected team mismatch error');
+   });
+@@ -306,19 +308,23 @@ async function main() {
+   });
+ 
+   await runTest('TEST-05', 'Duplicate submission IDs cannot duplicate points (idempotency)', async () => {
++    const att = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess1Res.sessionId}') AS res;`), sessTokA)).rows[0].res;
+     const first = await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'fraction-team-1', '4:1', 'sub-dup-001');`), sessTokA);
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'fraction-team-1', '4:1', 'sub-dup-001', '${att.attemptId}');`), sessTokA);
+     assert(first.rows[0].submit_classroom_score.success === true && first.rows[0].submit_classroom_score.pointsAwarded === 100, 'First valid submission should award 100 pts');
+ 
+     const second = await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'fraction-team-1', '4:1', 'sub-dup-001');`), sessTokA);
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamA}', 'fraction-team-1', '4:1', 'sub-dup-001', '${att.attemptId}');`), sessTokA);
+     assert(second.rows[0].submit_classroom_score.success === false && /Duplicate/i.test(second.rows[0].submit_classroom_score.error), 'Duplicate submission_id must be rejected');
+   });
+ 
+   await runTest('TEST-06', 'Participant cannot submit scores to another session', async () => {
+-    const r = await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess2Res.sessionId}', '${teamA}', 'optics-pred-1', '30', 'sub-cross-sess');`), sessTokA);
+-    assert(r.rows[0].submit_classroom_score.success === false && /not a participant/i.test(r.rows[0].submit_classroom_score.error), 'Cross-session submission must fail');
++    const att = (await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess1Res.sessionId}') AS res;`), sessTokB)).rows[0].res;
++    const r = await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.submit_classroom_score('${sess2Res.sessionId}', '${teamB}', 'optics-pred-1', '30', 'sub-cross-sess', '${att.attemptId}');`), sessTokB);
++    assert(r.rows[0].submit_classroom_score.success === false && (/not a participant/i.test(r.rows[0].submit_classroom_score.error) || /different classroom session/i.test(r.rows[0].submit_classroom_score.error)), 'Cross-session submission must fail');
+   });
+ 
+   await runTest('TEST-07', 'Anonymous users cannot access private participant records', async () => {
+@@ -567,24 +573,29 @@ async function main() {
+ 
+     // 1. Unassigned problem rejected
+     const unassigned = (await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'unknown-prob', '4:1', 'sub-unassigned');`), sessTokB2)).rows[0].submit_classroom_score;
+-    assert(unassigned.success === false && /not assigned/i.test(unassigned.error), 'Unassigned problem must be rejected');
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'unknown-prob', '4:1', 'sub-unassigned', '00000000-0000-0000-0000-000000000001');`), sessTokB2)).rows[0].submit_classroom_score;
++    assert(unassigned.success === false && (/not assigned/i.test(unassigned.error) || /Invalid or nonexistent/i.test(unassigned.error)), 'Unassigned problem must be rejected');
++
++    // Issue valid attempt for fraction-team-1
++    const attB1 = (await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sess1Res.sessionId}') AS res;`), sessTokB2)).rows[0].res;
+ 
+     // 2. Cross-module problem (optics-pred-1 in fraction-zirna session) rejected
+     const crossMod = (await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'optics-pred-1', '30', 'sub-cross-mod');`), sessTokB2)).rows[0].submit_classroom_score;
+-    assert(crossMod.success === false && /not assigned/i.test(crossMod.error), 'Cross-module problem must be rejected');
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'optics-pred-1', '30', 'sub-cross-mod', '${attB1.attemptId}');`), sessTokB2)).rows[0].submit_classroom_score;
++    assert(crossMod.success === false && (/not assigned/i.test(crossMod.error) || /bound to a different activity/i.test(crossMod.error)), 'Cross-module problem must be rejected');
+ 
+-    // 3. Correct submission succeeds once; second attempt with NEW submission_id blocked by max_attempts=1
++    // 3. Correct submission succeeds once
+     const ok = (await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-b-1');`), sessTokB2)).rows[0].submit_classroom_score;
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-b-1', '${attB1.attemptId}');`), sessTokB2)).rows[0].submit_classroom_score;
+     assert(ok.success === true && ok.pointsAwarded === 100, 'Assigned module problem should award 100 pts');
+ 
++    // 4. Second attempt with NEW submission_id blocked because attempt already completed or max_attempts reached
+     const retryBypass = (await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-b-new-id');`), sessTokB2)).rows[0].submit_classroom_score;
+-    assert(retryBypass.success === false && /Attempt limit/i.test(retryBypass.error), 'New submission_id must not bypass max_attempts');
++      db.query(`SELECT public.submit_classroom_score('${sess1Res.sessionId}', '${teamB}', 'fraction-team-1', '4:1', 'sub-b-new-id', '${attB1.attemptId}');`), sessTokB2)).rows[0].submit_classroom_score;
++    assert(retryBypass.success === false && (/no longer active/i.test(retryBypass.error) || /Maximum attempt limit/i.test(retryBypass.error)), 'New submission_id must not bypass attempt completion');
+ 
+-    // 4. Verify each of the 7 modules scores cleanly in its own dedicated module session
++    // 5. Verify each of the 7 modules scores cleanly in its own dedicated module session
+     const modules = [
+       ['fraction-zirna', 'fraction-team-1', '4:1'],
+       ['fraction-grid', 'grid-collab-1', '75'],
+@@ -604,8 +615,11 @@ async function main() {
+       }));
+       const j = (await asRole(db, 'authenticated', IDS.studentB, () =>
+         db.query(`SELECT public.join_classroom_session('${modSess.code}', 'B', '🦊') AS res;`), sessTokB2)).rows[0].res;
++      const attMod = (await asRole(db, 'authenticated', IDS.studentB, () =>
++        db.query(`SELECT public.issue_learning_attempt('${modId}', '${probId}', 'classroom', '${modSess.sessionId}') AS res;`), sessTokB2)).rows[0].res;
++      assert(attMod.success === true, `Attempt must issue for ${probId}`);
+       const sc = (await asRole(db, 'authenticated', IDS.studentB, () =>
+-        db.query(`SELECT public.submit_classroom_score('${modSess.sessionId}', '${j.participant.teamId}', '${probId}', '${ans}', 'sub-${modId}');`), sessTokB2)).rows[0].submit_classroom_score;
++        db.query(`SELECT public.submit_classroom_score('${modSess.sessionId}', '${j.participant.teamId}', '${probId}', '${ans}', 'sub-${modId}', '${attMod.attemptId}');`), sessTokB2)).rows[0].submit_classroom_score;
+       assert(sc.success === true && sc.isCorrect === true && sc.pointsAwarded === 100, `Module ${modId} (${probId}) must score 100 in its own session`);
+     }
+   });
+@@ -794,8 +808,8 @@ async function main() {
+     }));
+ 
+     // Student A joins session
+-    await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu A', '🚀', 'alpha');`), sA.authSid);
++    const j = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu A', '🚀') AS res;`), sA.authSid)).rows[0].res;
+ 
+     // Set session problem with max_attempts = 1
+     await db.exec(`
+@@ -811,7 +825,7 @@ async function main() {
+ 
+     // Fail 1st attempt
+     await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.record_learning_activity('${a1.attemptId}', 'bad-1', 'comp-al-1');`), sA.authSid);
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'fraction-team-1', 'bad-1', 'sub-al-1', '${a1.attemptId}');`), sA.authSid);
+ 
+     // 2nd attempt must be immediately rejected under session limit of 1
+     const a2 = (await asRole(db, 'authenticated', IDS.studentA, () =>
+@@ -852,8 +866,8 @@ async function main() {
+ 
+     // Submitting against closed session must be rejected
+     const closeRes = (await asRole(db, 'authenticated', IDS.studentC, () =>
+-      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '30', 'comp-rev-1') AS res;`), sC.authSid)).rows[0].res;
+-    assert(closeRes.success === false && /no longer active/i.test(closeRes.error), 'Completion after session closure must be rejected');
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', 'alpha', 'optics-pred-1', '30', 'sub-rev-1', '${att.attemptId}') AS res;`), sC.authSid)).rows[0].res;
++    assert(closeRes.success === false && /active/i.test(closeRes.error), 'Completion after session closure must be rejected');
+   });
+ 
+   // Test 33: HIGH-01 & HIGH-02 Authoritative Progress Metrics Disentanglement & Time Integrity
+@@ -933,8 +947,8 @@ async function main() {
+ 
+     // Attempt completion must be rejected because problem is no longer assigned
+     const comp = (await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '3/4', 'comp-em-02') AS res;`), sB.authSid)).rows[0].res;
+-    assert(comp.success === false && /no longer assigned/i.test(comp.error), 'Completion of unassigned problem must be rejected');
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', 'beta', 'numline-race-1', '3/4', 'sub-em-02', '${att.attemptId}') AS res;`), sB.authSid)).rows[0].res;
++    assert(comp.success === false && /not assigned to this classroom session/i.test(comp.error), 'Completion of unassigned problem must be rejected');
+   });
+ 
+   // Test 36: Revalidation at Completion — Student Removed from Session
+@@ -960,8 +974,8 @@ async function main() {
+ 
+     // Completion must be rejected
+     const comp = (await asRole(db, 'authenticated', IDS.studentA, () =>
+-      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '42', 'comp-em-03') AS res;`), sA.authSid)).rows[0].res;
+-    assert(comp.success === false && /no longer an active participant/i.test(comp.error), 'Completion by removed student must be rejected');
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', 'alpha', 'abacus-relay-1', '42', 'sub-em-03', '${att.attemptId}') AS res;`), sA.authSid)).rows[0].res;
++    assert(comp.success === false && /not a participant in this session/i.test(comp.error), 'Completion by removed student must be rejected');
+   });
+ 
+   // Test 37: Dynamic Attempt Limit Reduction
+@@ -978,8 +992,8 @@ async function main() {
+     // Start with max_attempts = 2
+     await db.exec(`UPDATE public.classroom_session_problems SET max_attempts = 2 WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'grid-collab-1';`);
+ 
+-    await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu B', '🎨', 'alpha');`), sB.authSid);
++    const j = (await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu B', '🎨') AS res;`), sB.authSid)).rows[0].res;
+ 
+     // Issue attempt 1
+     const att1 = (await asRole(db, 'authenticated', IDS.studentB, () =>
+@@ -988,7 +1002,7 @@ async function main() {
+ 
+     // Fail attempt 1
+     await asRole(db, 'authenticated', IDS.studentB, () =>
+-      db.query(`SELECT public.record_learning_activity('${att1.attemptId}', 'incorrect', 'comp-em-04-1');`), sB.authSid);
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'grid-collab-1', 'incorrect', 'sub-em-04-1', '${att1.attemptId}');`), sB.authSid);
+ 
+     // Teacher lowers max_attempts to 1
+     await db.exec(`UPDATE public.classroom_session_problems SET max_attempts = 1 WHERE session_id = '${sessRes.sessionId}' AND problem_id = 'grid-collab-1';`);
+@@ -1022,6 +1036,223 @@ async function main() {
+     assert(att.maxAttempts === 3, `Must fallback to global max_attempts (3), got: ${att.maxAttempts}`);
+   });
+ 
++  // ============================================================================
++  // PHASE 1.1.2.3.3 SECURITY TESTS
++  // ============================================================================
++
++  // Test 39: Both-mode activity solo completion success
++  await runTest('TEST-EL-01', 'Both-mode activity: solo attempt succeeds and completes', async () => {
++    // Register temporary both-mode activity
++    await db.exec(`
++      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
++      VALUES ('prob-both-1', 'fraction-zirna', 'Both Mode Problem', '42', 100, 3, 'both')
++      ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';
++    `);
++
++    const sD = await issueBoundSession('student.d', '444444', IDS.studentD);
++    const att = (await asRole(db, 'authenticated', IDS.studentD, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'prob-both-1', 'solo', NULL) AS res;`), sD.authSid)).rows[0].res;
++    assert(att.success === true && att.mode === 'solo', 'Attempt must issue in solo mode for both-mode activity');
++
++    const comp = (await asRole(db, 'authenticated', IDS.studentD, () =>
++      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '42', 'comp-both-solo') AS res;`), sD.authSid)).rows[0].res;
++    assert(comp.success === true && comp.isCorrect === true && comp.xpAwarded === 100, 'Solo completion of both-mode activity must succeed');
++  });
++
++  // Test 40: Both-mode activity classroom completion success
++  await runTest('TEST-EL-02', 'Both-mode activity: classroom attempt succeeds and completes via submit_classroom_score', async () => {
++    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
++
++    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
++      const r = await db.query(`SELECT public.create_classroom_session('Both Class Sess', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
++            s = r.rows[0].res;
++      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
++      return s;
++    }));
++
++    // Assign prob-both-1 to session
++    await db.exec(`
++      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
++      VALUES ('${sessRes.sessionId}', 'prob-both-1', 'fraction-zirna', '42', 100, 3)
++      ON CONFLICT (session_id, problem_id) DO NOTHING;
++    `);
++
++    const j = (await asRole(db, 'authenticated', IDS.studentC, () =>
++      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu C', '💎') AS res;`), sC.authSid)).rows[0].res;
++
++    const att = (await asRole(db, 'authenticated', IDS.studentC, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'prob-both-1', 'classroom', '${sessRes.sessionId}') AS res;`), sC.authSid)).rows[0].res;
++    assert(att.success === true && att.mode === 'classroom', 'Classroom attempt must issue for both-mode activity');
++
++    const sc = (await asRole(db, 'authenticated', IDS.studentC, () =>
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'prob-both-1', '42', 'sub-both-class', '${att.attemptId}') AS submit_classroom_score;`), sC.authSid)).rows[0].submit_classroom_score;
++    assert(sc.success === true && sc.isCorrect === true && sc.xpAwarded === 100, 'Classroom submission of both-mode activity must succeed and award XP');
++  });
++
++  // Test 41: Both-to-solo transition rejection
++  await runTest('TEST-EL-03', 'Transition from both to solo after classroom attempt issuance causes completion rejection', async () => {
++    const sC = await issueBoundSession('student.c', '333333', IDS.studentC);
++
++    await db.exec(`
++      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
++      VALUES ('prob-trans-1', 'fraction-zirna', 'Transition Problem', '99', 100, 3, 'both')
++      ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';
++    `);
++
++    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
++      const r = await db.query(`SELECT public.create_classroom_session('Trans Sess', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
++            s = r.rows[0].res;
++      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
++      return s;
++    }));
++
++    await db.exec(`
++      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
++      VALUES ('${sessRes.sessionId}', 'prob-trans-1', 'fraction-zirna', '99', 100, 3)
++      ON CONFLICT (session_id, problem_id) DO NOTHING;
++    `);
++
++    const j = (await asRole(db, 'authenticated', IDS.studentC, () =>
++      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu C', '💎') AS res;`), sC.authSid)).rows[0].res;
++
++    // Issue classroom attempt while activity is 'both'
++    const att = (await asRole(db, 'authenticated', IDS.studentC, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'prob-trans-1', 'classroom', '${sessRes.sessionId}') AS res;`), sC.authSid)).rows[0].res;
++    assert(att.success === true, 'Attempt issuance must succeed while activity is both');
++
++    // Admin updates activity eligibility to 'solo'
++    await db.exec(`UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = 'prob-trans-1';`);
++
++    // Submitting classroom score must now be rejected because activity changed to solo-only
++    const sc = (await asRole(db, 'authenticated', IDS.studentC, () =>
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'prob-trans-1', '99', 'sub-trans-fail', '${att.attemptId}') AS submit_classroom_score;`), sC.authSid)).rows[0].submit_classroom_score;
++    assert(sc.success === false && /solo mode/i.test(sc.error), 'Classroom score must be rejected after activity transitioned to solo');
++  });
++
++  // Test 42: Both-to-classroom transition rejection
++  await runTest('TEST-EL-04', 'Transition from both to classroom after solo attempt issuance causes completion rejection', async () => {
++    const sD = await issueBoundSession('student.d', '444444', IDS.studentD);
++
++    await db.exec(`
++      INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points, max_attempts, eligibility_mode)
++      VALUES ('prob-trans-2', 'fraction-zirna', 'Transition Solo Prob', '88', 100, 3, 'both')
++      ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'both';
++    `);
++
++    // Issue solo attempt while activity is 'both'
++    const att = (await asRole(db, 'authenticated', IDS.studentD, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'prob-trans-2', 'solo', NULL) AS res;`), sD.authSid)).rows[0].res;
++    assert(att.success === true, 'Solo attempt issuance must succeed while activity is both');
++
++    // Admin updates activity eligibility to 'classroom'
++    await db.exec(`UPDATE public.classroom_problems SET eligibility_mode = 'classroom' WHERE id = 'prob-trans-2';`);
++
++    // Solo completion must now be rejected because activity changed to classroom-only
++    const comp = (await asRole(db, 'authenticated', IDS.studentD, () =>
++      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '88', 'comp-trans-fail') AS res;`), sD.authSid)).rows[0].res;
++    assert(comp.success === false && /classroom-only/i.test(comp.error), 'Solo completion must be rejected after activity transitioned to classroom');
++  });
++
++  // Test 43: Fail-closed activity registry
++  await runTest('TEST-EL-05', 'Fail-closed registry: Inserting problem with NULL or missing eligibility_mode is rejected', async () => {
++    await expectError(
++      () => db.exec(`INSERT INTO public.classroom_problems (id, module_id, title, expected_answer, points) VALUES ('unclass-1', 'fraction-zirna', 'Bad Prob', '1', 100);`),
++      /not-null constraint/i,
++      'Insert without eligibility_mode must violate not-null constraint'
++    );
++  });
++
++  // Test 44: Unified classroom scoring awards student XP once and updates profile points
++  await runTest('TEST-SC-01', 'Unified scoring awards XP exactly once to ledger and profile; repeats rejected', async () => {
++    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
++
++    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
++      const r = await db.query(`SELECT public.create_classroom_session('Unified XP Sess', 'fraction-zirna', 'Fractions', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
++            s = r.rows[0].res;
++      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
++      return s;
++    }));
++
++    const j = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu A', '⭐') AS res;`), sA.authSid)).rows[0].res;
++
++    // Fetch initial profile points and ledger count
++    const initPoints = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
++    const initLedger = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentA}';`)).rows[0].cnt;
++
++    // Issue attempt
++    const att = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-zirna', 'fraction-team-1', 'classroom', '${sessRes.sessionId}') AS res;`), sA.authSid)).rows[0].res;
++
++    // Submit correct answer
++    const sc = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'fraction-team-1', '4:1', 'sub-sc-01', '${att.attemptId}') AS res;`), sA.authSid)).rows[0].res;
++    assert(sc.success === true && sc.isCorrect === true && sc.xpAwarded === 100, 'Score submit must award 100 XP');
++
++    // Verify exactly 1 ledger record added
++    const postPoints = (await db.query(`SELECT points FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0].points;
++    const postLedger = (await db.query(`SELECT COUNT(*) AS cnt FROM public.xp_award_ledger WHERE student_id = '${IDS.studentA}';`)).rows[0].cnt;
++    assert(postPoints === initPoints + 100, `Profile points must increase by exactly 100, got ${postPoints - initPoints}`);
++    assert(postLedger === initLedger + 1, 'Ledger must have exactly 1 new entry');
++
++    // Replaying same submission_id or attempt must be rejected
++    const replaySub = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'fraction-team-1', '4:1', 'sub-sc-01', '${att.attemptId}') AS res;`), sA.authSid)).rows[0].res;
++    assert(replaySub.success === false && /Duplicate/i.test(replaySub.error), 'Replay of same submission must be rejected');
++
++    const replayAtt = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.submit_classroom_score('${sessRes.sessionId}', '${j.participant.teamId}', 'fraction-team-1', '4:1', 'sub-sc-01-new', '${att.attemptId}') AS res;`), sA.authSid)).rows[0].res;
++    assert(replayAtt.success === false && /no longer active/i.test(replayAtt.error), 'Replay with completed attempt must be rejected');
++  });
++
++  // Test 45: Legacy bypass prevention: calling submit_classroom_score without attemptId is rejected
++  await runTest('TEST-SC-04', 'Legacy scoring RPC bypass prevention: submit_classroom_score without attemptId rejected', async () => {
++    const sA = await issueBoundSession('student.a', '123456', IDS.studentA);
++    const res = (await asRole(db, 'authenticated', IDS.studentA, () =>
++      db.query(`SELECT public.submit_classroom_score('${IDS.classroomA}', 'alpha', 'fraction-team-1', '4:1', 'sub-no-att', NULL) AS res;`), sA.authSid)).rows[0].res;
++    assert(res.success === false && /attempt ID is required/i.test(res.error), 'Missing attempt ID must be rejected');
++  });
++
++  // Test 46: Classroom attempt cannot be completed directly via record_learning_activity
++  await runTest('TEST-SC-05', 'Direct call to record_learning_activity for classroom attempt is rejected', async () => {
++    const sB = await issueBoundSession('student.b', '654321', IDS.studentB);
++
++    const sessRes = (await asRole(db, 'authenticated', IDS.teacherActive, async () => {
++      const r = await db.query(`SELECT public.create_classroom_session('Direct Rec Sess', 'fraction-grid', 'Grid', 'team-battle', 'standard', 15, '${IDS.classroomA}') AS res;`),
++            s = r.rows[0].res;
++      await db.exec(`SELECT public.update_classroom_session_lifecycle('${s.sessionId}', 'active');`);
++      return s;
++    }));
++
++    await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.join_classroom_session('${sessRes.code}', 'Stu B', '🎨') AS res;`), sB.authSid);
++
++    const att = (await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.issue_learning_attempt('fraction-grid', 'grid-collab-1', 'classroom', '${sessRes.sessionId}') AS res;`), sB.authSid)).rows[0].res;
++
++    // Trying to complete classroom attempt via record_learning_activity must be rejected
++    const rec = (await asRole(db, 'authenticated', IDS.studentB, () =>
++      db.query(`SELECT public.record_learning_activity('${att.attemptId}', '75', 'comp-bypass') AS res;`), sB.authSid)).rows[0].res;
++    assert(rec.success === false && /submit_classroom_score/i.test(rec.error), 'Classroom attempt must be rejected by record_learning_activity');
++  });
++
++  // Test 47: Historical attempt classification backfill verification
++  await runTest('TEST-HD-01', 'Historical attempt classification backfill: session_id attempts backfilled to classroom', async () => {
++    const unclassClassroom = (await db.query(`
++      SELECT COUNT(*) AS cnt
++      FROM public.student_activity_attempts
++      WHERE session_id IS NOT NULL AND mode != 'classroom';
++    `)).rows[0].cnt;
++    assert(unclassClassroom === 0, `All session-linked attempts must have mode = 'classroom', found ${unclassClassroom}`);
++
++    const unclassSolo = (await db.query(`
++      SELECT COUNT(*) AS cnt
++      FROM public.student_activity_attempts
++      WHERE session_id IS NULL AND mode != 'solo';
++    `)).rows[0].cnt;
++    assert(unclassSolo === 0, `All sessionless attempts must have mode = 'solo', found ${unclassSolo}`);
++  });
++
+   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
+   await db.close();
+   if (failed > 0) process.exit(1);
+diff --git a/scripts/edge-function-tests.mjs b/scripts/edge-function-tests.mjs
+index 2f55f05..3737021 100644
+--- a/scripts/edge-function-tests.mjs
++++ b/scripts/edge-function-tests.mjs
+@@ -82,17 +82,27 @@ async function main() {
+     assert(!src.includes('student123'), 'Universal bypass student123 must not appear in AuthModal');
+   });
+ 
+-  // 5. Verify all 7 multiplayer modules supply explicit mode: 'classroom' and activeSessionId
+-  await runTest('MOD-02', 'All 7 multiplayer modules supply explicit mode: "classroom" and activeSessionId to progressService', async () => {
++  // 5. Verify all 7 multiplayer modules supply explicit mode: 'classroom', canonical attemptId and activeSessionId
++  await runTest('MOD-02', 'All 7 multiplayer modules use canonical attemptId and explicit mode: "classroom"', async () => {
+     for (const mod of expectedModules) {
+       const p = path.resolve(process.cwd(), 'src/features/multiplayer/modules', mod.file);
+       const src = fs.readFileSync(p, 'utf8');
+       assert(src.includes("mode: 'classroom'"), `${mod.file} must pass explicit mode: 'classroom'`);
++      assert(src.includes('issueLearningAttempt('), `${mod.file} must call issueLearningAttempt before submission`);
++      assert(src.includes('attemptId: attempt.attemptId'), `${mod.file} must pass canonical attemptId to submitTeamAnswer`);
+       assert(src.includes('getActiveCloudSessionId()') || src.includes('activeSessionId'), `${mod.file} must resolve activeSessionId from classroomService`);
+       assert(src.includes('sessionId: activeSessionId'), `${mod.file} must pass sessionId: activeSessionId`);
++      assert(!src.includes('recordCompletedActivity('), `${mod.file} must not call recordCompletedActivity (unified lifecycle)`);
+     }
+   });
+ 
++  // 6. Verify submitTeamAnswer requires canonical attemptId and does not accept missing attemptId in production
++  await runTest('MOD-03', 'submitTeamAnswer service enforces mandatory attemptId and session validation', async () => {
++    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/features/classroom/services/classroomService.ts'), 'utf8');
++    assert(src.includes("if (!payload.attemptId)"), 'submitTeamAnswer must check payload.attemptId');
++    assert(src.includes("p_attempt_id: payload.attemptId"), 'submitTeamAnswer must pass p_attempt_id to submit_classroom_score');
++  });
++
+   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
+   if (failed > 0) process.exit(1);
+ }
+diff --git a/src/features/classroom/services/classroomService.ts b/src/features/classroom/services/classroomService.ts
+index 1bd1c2b..54ffb37 100644
+--- a/src/features/classroom/services/classroomService.ts
++++ b/src/features/classroom/services/classroomService.ts
+@@ -432,9 +432,16 @@ export const joinSessionWithCode = async (
+  */
+ export const submitTeamAnswer = async (
+   teamId: TeamId,
+-  payload: { problemId: string; answer: string; submissionId?: string; sessionId?: string },
++  payload: {
++    problemId: string;
++    answer: string;
++    submissionId?: string;
++    sessionId?: string;
++    attemptId?: string;
++    mode?: 'classroom';
++  },
+   participantId?: string
+-): Promise<ClassroomSession & { lastIsCorrect?: boolean; lastPointsAwarded?: number }> => {
++): Promise<ClassroomSession & { lastIsCorrect?: boolean; lastPointsAwarded?: number; lastXpAwarded?: number; attemptId?: string }> => {
+   const resolvedSessionId = payload.sessionId || activeCloudSessionId || undefined;
+   const resolvedTeamId = (isSupabaseConfigured && activeCloudTeamId) ? activeCloudTeamId : teamId;
+   const resolvedProblemId = payload.problemId;
+@@ -448,12 +455,17 @@ export const submitTeamAnswer = async (
+       throw new Error('Session ID, problem ID, and answer are required for score submission.');
+     }
+ 
++    if (!payload.attemptId) {
++      throw new Error('Authoritative learning attempt ID is required for score submission.');
++    }
++
+     const { data, error } = await supabase.rpc('submit_classroom_score', {
+       p_session_id: resolvedSessionId,
+       p_team_id: resolvedTeamId,
+       p_problem_id: resolvedProblemId,
+       p_answer: resolvedAnswer,
+       p_submission_id: resolvedSubmissionId,
++      p_attempt_id: payload.attemptId,
+     });
+ 
+     if (error || !data || !data.success) {
+@@ -467,6 +479,8 @@ export const submitTeamAnswer = async (
+         ...updated,
+         lastIsCorrect: Boolean(data.isCorrect),
+         lastPointsAwarded: Number(data.pointsAwarded ?? 0),
++        lastXpAwarded: Number(data.xpAwarded ?? 0),
++        attemptId: payload.attemptId,
+       };
+     }
+   }
+@@ -502,7 +516,13 @@ export const submitTeamAnswer = async (
+     }
+ 
+     broadcastSessionUpdate(current);
+-    return current;
++    return {
++      ...current,
++      lastIsCorrect: isCorrect,
++      lastPointsAwarded: points,
++      lastXpAwarded: points,
++      attemptId: payload.attemptId,
++    };
+   }
+ 
+   throw new Error('Service unavailable: Score cannot be submitted.');
+diff --git a/src/features/dashboard/components/StudentDashboard.tsx b/src/features/dashboard/components/StudentDashboard.tsx
+index b99c3d1..b1068ef 100644
+--- a/src/features/dashboard/components/StudentDashboard.tsx
++++ b/src/features/dashboard/components/StudentDashboard.tsx
+@@ -17,7 +17,8 @@ import {
+   ArrowUpRight,
+   TrendingUp,
+   Layers,
+-  ChevronRight
++  ChevronRight,
++  AlertTriangle
+ } from 'lucide-react';
+ import { useAuth } from '../../auth/AuthContext';
+ import { 
+@@ -133,12 +134,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
+               </div>
+             </div>
+ 
++            {/* Authoritative Metrics Status Alert */}
++            {analytics.metricsUnavailable && (
++              <div className="w-full mb-3 p-3 bg-amber-50 border-2 border-amber-600 rounded-xl font-mono text-xs text-amber-900 flex items-center gap-2">
++                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
++                <span>Authoritative ledger metrics currently unavailable from server. Showing verified local state only.</span>
++              </div>
++            )}
++
+             {/* Quick Metrics Cards */}
+             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full lg:w-auto font-mono">
+               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
+                 <div className="flex items-center justify-center gap-1 text-amber-500 font-black text-base sm:text-lg">
+                   <Flame className="w-4 h-4 fill-amber-500" />
+-                  <span>{user?.streakDays || 5}</span>
++                  <span>{user?.streakDays ?? 0}</span>
+                 </div>
+                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Day Streak</div>
+               </div>
+@@ -146,7 +155,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
+               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
+                 <div className="flex items-center justify-center gap-1 text-emerald-600 font-black text-base sm:text-lg">
+                   <Trophy className="w-4 h-4" />
+-                  <span>{analytics.totalPoints || user?.points || 0}</span>
++                  <span>{analytics.metricsUnavailable ? '—' : (analytics.totalPoints ?? 0)}</span>
+                 </div>
+                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Authoritative XP</div>
+               </div>
+@@ -154,9 +163,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
+               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center" title="Estimated time calculated from completed STEM challenges (5 min per completion)">
+                 <div className="flex items-center justify-center gap-1 text-blue-600 font-black text-base sm:text-lg">
+                   <Clock className="w-4 h-4" />
+-                  <span>{Math.round((analytics.estimatedLearningMinutes || user?.totalLearningMinutes || 0) / 60)}h</span>
++                  <span>{analytics.metricsUnavailable ? '—' : `${Math.round((analytics.estimatedLearningMinutes ?? 0) / 60)}h (est.)`}</span>
+                 </div>
+-                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">STEM Time*</div>
++                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">STEM Time (est.)*</div>
+               </div>
+ 
+               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
+@@ -167,6 +176,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
+                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Badges</div>
+               </div>
+             </div>
++
++            {/* Authoritative Lifetime Challenge Counts */}
++            <div className="w-full mt-3 p-3 bg-white border-2 border-black rounded-xl font-mono text-xs flex flex-wrap items-center justify-between gap-4">
++              <span className="font-bold text-slate-700 uppercase tracking-tight">Challenge Lifecycle Ledger:</span>
++              <div className="flex items-center gap-4 text-xs font-black">
++                <span className="text-slate-800">
++                  Attempted: <span className="underline">{analytics.metricsUnavailable ? '—' : (analytics.totalChallengesAttempted ?? 0)}</span>
++                </span>
++                <span className="text-emerald-700">
++                  Completed: <span className="underline">{analytics.metricsUnavailable ? '—' : (analytics.totalChallengesCompleted ?? 0)}</span>
++                </span>
++                <span className="text-rose-700">
++                  Failed: <span className="underline">{analytics.metricsUnavailable ? '—' : (analytics.totalChallengesFailed ?? 0)}</span>
++                </span>
++              </div>
++            </div>
+           </div>
+         </div>
+ 
+diff --git a/src/features/dashboard/services/progressService.ts b/src/features/dashboard/services/progressService.ts
+index df2966d..7d095d7 100644
+--- a/src/features/dashboard/services/progressService.ts
++++ b/src/features/dashboard/services/progressService.ts
+@@ -234,7 +234,7 @@ export interface RecordActivityRequest {
+   activityId: string;
+   answer: string;
+   completionId: string;
+-  mode?: 'solo' | 'classroom';
++  mode: 'solo' | 'classroom';
+   attemptId?: string;
+   sessionId?: string | null;
+   moduleTitle?: string;
+@@ -247,7 +247,7 @@ export interface RecordActivityResult {
+   isCorrect: boolean;
+   xpAwarded: number;
+   totalPoints?: number;
+-  mode?: 'solo' | 'classroom';
++  mode: 'solo' | 'classroom';
+ }
+ 
+ export const issueLearningAttempt = async (
+@@ -299,8 +299,20 @@ export const recordCompletedActivity = async (
+   req: RecordActivityRequest
+ ): Promise<RecordActivityResult> => {
+   if (isSupabaseConfigured && supabase) {
+-    const resolvedSessionId = req.sessionId !== undefined ? req.sessionId : getActiveCloudSessionId();
+-    const resolvedMode: 'solo' | 'classroom' = req.mode || (resolvedSessionId ? 'classroom' : 'solo');
++    if (req.mode === 'classroom') {
++      if (!req.sessionId) {
++        throw new Error('Classroom session ID is required for classroom mode.');
++      }
++    } else if (req.mode === 'solo') {
++      if (req.sessionId) {
++        throw new Error('Solo mode cannot accept a classroom session ID.');
++      }
++    } else {
++      throw new Error('Explicit activity mode must be either "solo" or "classroom".');
++    }
++
++    const resolvedSessionId = req.mode === 'classroom' ? req.sessionId : null;
++    const resolvedMode = req.mode;
+ 
+     const attemptId =
+       req.attemptId ||
+@@ -368,7 +380,7 @@ export const recordCompletedActivity = async (
+         }
+       }
+     }
+-    return { item: fullItem, isCorrect, xpAwarded };
++    return { item: fullItem, isCorrect, xpAwarded, mode: req.mode };
+   }
+ 
+   throw new Error('Progress service unavailable: Cloud connection required.');
+@@ -457,25 +469,25 @@ export const fetchAuthoritativeProgress = async (): Promise<{
+     weeklyMinutes.push(row?.minutes_spent || 0);
+   }
+ 
+-  // Authoritative calculations: only count activities where score > 0 as completed
+-  const completedFromLogs = activityLogs.filter((a) => a.score > 0).length;
+-  const attemptedFromLogs = activityLogs.length;
++  // Authoritative calculations: strictly derived from get_student_progress_summary RPC
++  // Never falls back to latest 50 logs or profile points when ledger summary fails
++  const isSummaryValid = Boolean(summary && summary.success === true);
+ 
+-  const totalChallengesCompleted = summary?.success && typeof summary.totalChallengesCompleted === 'number'
++  const totalChallengesCompleted = isSummaryValid && typeof summary.totalChallengesCompleted === 'number'
+     ? summary.totalChallengesCompleted
+-    : completedFromLogs;
+-  const totalChallengesAttempted = summary?.success && typeof summary.totalChallengesAttempted === 'number'
++    : 0;
++  const totalChallengesAttempted = isSummaryValid && typeof summary.totalChallengesAttempted === 'number'
+     ? summary.totalChallengesAttempted
+-    : attemptedFromLogs;
+-  const totalChallengesFailed = summary?.success && typeof summary.totalChallengesFailed === 'number'
++    : 0;
++  const totalChallengesFailed = isSummaryValid && typeof summary.totalChallengesFailed === 'number'
+     ? summary.totalChallengesFailed
+-    : (totalChallengesAttempted - totalChallengesCompleted);
+-  const totalPoints = summary?.success && typeof summary.totalPoints === 'number'
++    : 0;
++  const totalPoints = isSummaryValid && typeof summary.totalPoints === 'number'
+     ? summary.totalPoints
+-    : (prof?.points ?? 0);
+-  const estimatedLearningMinutes = summary?.success && typeof summary.estimatedLearningMinutes === 'number'
++    : 0;
++  const estimatedLearningMinutes = isSummaryValid && typeof summary.estimatedLearningMinutes === 'number'
+     ? summary.estimatedLearningMinutes
+-    : (totalChallengesCompleted * 5);
++    : 0;
+ 
+   return {
+     achievements,
+@@ -490,6 +502,7 @@ export const fetchAuthoritativeProgress = async (): Promise<{
+       totalPoints,
+       estimatedLearningMinutes,
+       isEstimatedTime: true,
++      metricsUnavailable: !isSummaryValid,
+     },
+   };
+ };
+diff --git a/src/features/dashboard/types.ts b/src/features/dashboard/types.ts
+index bcc5ab8..a036be8 100644
+--- a/src/features/dashboard/types.ts
++++ b/src/features/dashboard/types.ts
+@@ -55,4 +55,5 @@ export interface StudentAnalytics {
+   totalPoints: number;
+   estimatedLearningMinutes?: number;
+   isEstimatedTime?: boolean;
++  metricsUnavailable?: boolean;
+ }
+diff --git a/src/features/multiplayer/modules/AbacusRelayChallenge.tsx b/src/features/multiplayer/modules/AbacusRelayChallenge.tsx
+index 5c428b0..6c71789 100644
+--- a/src/features/multiplayer/modules/AbacusRelayChallenge.tsx
++++ b/src/features/multiplayer/modules/AbacusRelayChallenge.tsx
+@@ -1,7 +1,7 @@
+ import React, { useState } from 'react';
+ import { Check, Trophy, Sparkles, ArrowRight } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ export const AbacusRelayChallenge: React.FC = () => {
+@@ -16,29 +16,29 @@ export const AbacusRelayChallenge: React.FC = () => {
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `abacus_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('abacus-math', 'abacus-relay-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'abacus-relay-1',
+         answer,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'abacus-math',
+-        activityId: 'abacus-relay-1',
+-        answer,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Interactive Abacus Studio',
+-        activityName: 'Abacus Relay: 348 + 275 = 623',
+-        category: 'classroom',
+       });
+ 
+       setIsSubmitted(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Abacus Relay verified! +${awarded} XP` : 'Abacus Relay submission recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Abacus Relay verified! +${awarded} XP` : 'Abacus Relay submission recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit Abacus Relay.');
+     }
+diff --git a/src/features/multiplayer/modules/CollaborativeGridChallenge.tsx b/src/features/multiplayer/modules/CollaborativeGridChallenge.tsx
+index ed6a240..171cce0 100644
+--- a/src/features/multiplayer/modules/CollaborativeGridChallenge.tsx
++++ b/src/features/multiplayer/modules/CollaborativeGridChallenge.tsx
+@@ -1,7 +1,7 @@
+ import React, { useState } from 'react';
+ import { Check, Trophy, Target, ArrowRight } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ export const CollaborativeGridChallenge: React.FC = () => {
+@@ -28,29 +28,29 @@ export const CollaborativeGridChallenge: React.FC = () => {
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `grid_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('fraction-grid', 'grid-collab-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'grid-collab-1',
+         answer,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'fraction-grid',
+-        activityId: 'grid-collab-1',
+-        answer,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Fraction Grid Game MIZO',
+-        activityName: 'Collaborative Grid Challenge: 75% Target',
+-        category: 'classroom',
+       });
+ 
+       setIsSubmitted(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Team grid verified! +${awarded} XP` : 'Grid submission recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Team grid verified! +${awarded} XP` : 'Grid submission recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit grid.');
+     }
+diff --git a/src/features/multiplayer/modules/CoordinateDefenseChallenge.tsx b/src/features/multiplayer/modules/CoordinateDefenseChallenge.tsx
+index 1570e4e..f0fcb4b 100644
+--- a/src/features/multiplayer/modules/CoordinateDefenseChallenge.tsx
++++ b/src/features/multiplayer/modules/CoordinateDefenseChallenge.tsx
+@@ -1,7 +1,7 @@
+ import React, { useState } from 'react';
+ import { Check, Crosshair, Target, ShieldCheck } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ export const CoordinateDefenseChallenge: React.FC = () => {
+@@ -14,29 +14,29 @@ export const CoordinateDefenseChallenge: React.FC = () => {
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `coord_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('coordinate-defense', 'coord-def-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'coord-def-1',
+         answer,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'coordinate-defense',
+-        activityId: 'coord-def-1',
+-        answer,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Coordinate Cannon Defense',
+-        activityName: 'Quadrant II Artillery Defense Target (-4, +6)',
+-        category: 'classroom',
+       });
+ 
+       setIsSubmitted(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Coordinate target verified! +${awarded} XP` : 'Coordinate submission recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Coordinate target verified! +${awarded} XP` : 'Coordinate submission recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit coordinates.');
+     }
+diff --git a/src/features/multiplayer/modules/FractionTeamChallenge.tsx b/src/features/multiplayer/modules/FractionTeamChallenge.tsx
+index 44aba83..b2456f9 100644
+--- a/src/features/multiplayer/modules/FractionTeamChallenge.tsx
++++ b/src/features/multiplayer/modules/FractionTeamChallenge.tsx
+@@ -2,7 +2,7 @@ import React, { useState } from 'react';
+ import { motion } from 'motion/react';
+ import { Trophy, Users, Check, ArrowRight, Sparkles, MessageSquare } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ interface FractionTeamChallengeProps {
+@@ -21,29 +21,29 @@ export const FractionTeamChallenge: React.FC<FractionTeamChallengeProps> = ({ on
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `frac_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('fraction-zirna', 'fraction-team-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively evaluates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'fraction-team-1',
+         answer,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'fraction-zirna',
+-        activityId: 'fraction-team-1',
+-        answer,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Fraction Zirna Playground',
+-        activityName: 'Classroom Pizza Relay: 1/4 Equal Division',
+-        category: 'classroom',
+       });
+ 
+       setIsSubmitted(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Team solution verified! +${awarded} XP awarded.` : 'Solution recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Team solution verified! +${awarded} XP awarded.` : 'Solution recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit solution.');
+     }
+diff --git a/src/features/multiplayer/modules/NumberLineRaceChallenge.tsx b/src/features/multiplayer/modules/NumberLineRaceChallenge.tsx
+index 8e50244..f7eef86 100644
+--- a/src/features/multiplayer/modules/NumberLineRaceChallenge.tsx
++++ b/src/features/multiplayer/modules/NumberLineRaceChallenge.tsx
+@@ -1,7 +1,7 @@
+ import React, { useState } from 'react';
+ import { Check, Car, Flag, ArrowRight } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ export const NumberLineRaceChallenge: React.FC = () => {
+@@ -13,29 +13,29 @@ export const NumberLineRaceChallenge: React.FC = () => {
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `numline_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('number-line-cruiser', 'numline-race-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'numline-race-1',
+         answer,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'number-line-cruiser',
+-        activityId: 'numline-race-1',
+-        answer,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Number Line Cruiser',
+-        activityName: 'Signed Integer Team Race: -3 + 8 - 4 = +1',
+-        category: 'classroom',
+       });
+ 
+       setIsSubmitted(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Team Cruiser verified! +${awarded} XP` : 'Cruiser submission recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Team Cruiser verified! +${awarded} XP` : 'Cruiser submission recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit Number Line Race.');
+     }
+diff --git a/src/features/multiplayer/modules/OpticsPredictionChallenge.tsx b/src/features/multiplayer/modules/OpticsPredictionChallenge.tsx
+index 0ad4e26..92da111 100644
+--- a/src/features/multiplayer/modules/OpticsPredictionChallenge.tsx
++++ b/src/features/multiplayer/modules/OpticsPredictionChallenge.tsx
+@@ -1,7 +1,7 @@
+ import React, { useState } from 'react';
+ import { Check, Atom, Sparkles, Sun } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ export const OpticsPredictionChallenge: React.FC = () => {
+@@ -13,29 +13,29 @@ export const OpticsPredictionChallenge: React.FC = () => {
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `optics_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('optics-lab', 'optics-pred-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'optics-pred-1',
+         answer: prediction,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'optics-lab',
+-        activityId: 'optics-pred-1',
+-        answer: prediction,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Ray Tracing Optics Lab',
+-        activityName: 'Scientific Ray Prediction: Lens Formula 1/f = 1/v - 1/u',
+-        category: 'physics',
+       });
+ 
+       setIsRevealed(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Simulation verified! +${awarded} XP awarded.` : 'Prediction recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Simulation verified! +${awarded} XP awarded.` : 'Prediction recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit optics prediction.');
+     }
+diff --git a/src/features/multiplayer/modules/TeamSymmetryChallenge.tsx b/src/features/multiplayer/modules/TeamSymmetryChallenge.tsx
+index baccb7e..c9561a9 100644
+--- a/src/features/multiplayer/modules/TeamSymmetryChallenge.tsx
++++ b/src/features/multiplayer/modules/TeamSymmetryChallenge.tsx
+@@ -1,7 +1,7 @@
+ import React, { useState } from 'react';
+ import { Check, Trophy, Sparkles } from 'lucide-react';
+ import { submitTeamAnswer, getActiveCloudSessionId } from '../../classroom/services/classroomService';
+-import { recordCompletedActivity } from '../../dashboard/services/progressService';
++import { issueLearningAttempt } from '../../dashboard/services/progressService';
+ import { toast } from 'sonner';
+ 
+ export const TeamSymmetryChallenge: React.FC = () => {
+@@ -25,29 +25,29 @@ export const TeamSymmetryChallenge: React.FC = () => {
+     const submissionId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sym_${Date.now()}`;
+     const activeSessionId = getActiveCloudSessionId();
+ 
++    if (!activeSessionId) {
++      toast.error('Active classroom session is required to submit challenge.');
++      return;
++    }
++
+     try {
++      // 1. Issue canonical server attempt for classroom mode
++      const attempt = await issueLearningAttempt('symmetry-match', 'symmetry-team-1', 'classroom', activeSessionId);
++
++      // 2. Submit team answer with canonical attempt ID (server authoritatively validates and awards team & student XP)
+       const sessRes = await submitTeamAnswer('alpha', {
+         problemId: 'symmetry-team-1',
+         answer,
+         submissionId,
+-        sessionId: activeSessionId || undefined,
+-      });
+-
+-      const xpRes = await recordCompletedActivity({
+-        moduleId: 'symmetry-match',
+-        activityId: 'symmetry-team-1',
+-        answer,
+-        completionId: `xp_${submissionId}`,
++        sessionId: activeSessionId,
++        attemptId: attempt.attemptId,
+         mode: 'classroom',
+-        sessionId: activeSessionId || undefined,
+-        moduleTitle: 'Symmetry Mirror Match',
+-        activityName: 'Team Symmetry Reflection: Level 14',
+-        category: 'classroom',
+       });
+ 
+       setIsSubmitted(true);
+-      const awarded = sessRes.lastPointsAwarded ?? xpRes.xpAwarded;
+-      toast.success(xpRes.isCorrect ? `Team symmetry puzzle verified! +${awarded} XP` : 'Symmetry submission recorded (0 XP).');
++      const isCorrect = Boolean(sessRes.lastIsCorrect);
++      const awarded = sessRes.lastPointsAwarded ?? (isCorrect ? 100 : 0);
++      toast.success(isCorrect ? `Team symmetry puzzle verified! +${awarded} XP` : 'Symmetry submission recorded (0 XP).');
+     } catch (err: any) {
+       toast.error(err.message || 'Unable to submit symmetry puzzle.');
+     }

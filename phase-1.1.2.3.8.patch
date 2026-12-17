@@ -1,0 +1,1868 @@
+diff --git a/scripts/db-security-tests.mjs b/scripts/db-security-tests.mjs
+index 205f154..9764d0d 100644
+--- a/scripts/db-security-tests.mjs
++++ b/scripts/db-security-tests.mjs
+@@ -2145,57 +2145,117 @@ async function main() {
+     await db.exec(`DROP INDEX IF EXISTS public.test_ex01_force_unique;`);
+   });
+ 
++async function createMigrationTestDb(upToFile = null) {
++  const testDb = new PGlite({ extensions: { uuid_ossp } });
++  await testDb.exec(`
++    DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
++    DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
++    DO $$ BEGIN CREATE ROLE service_role NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
++
++    CREATE SCHEMA IF NOT EXISTS auth;
++    CREATE TABLE IF NOT EXISTS auth.users (
++      id UUID PRIMARY KEY,
++      email TEXT,
++      raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
++      created_at TIMESTAMPTZ DEFAULT now()
++    );
++    CREATE OR REPLACE FUNCTION auth.uid() RETURNS UUID AS $$
++      SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid;
++    $$ LANGUAGE sql STABLE;
++    CREATE OR REPLACE FUNCTION auth.role() RETURNS TEXT AS $$
++      SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::json->>'role', current_user);
++    $$ LANGUAGE sql STABLE;
++
++    CREATE SCHEMA IF NOT EXISTS realtime;
++    CREATE TABLE IF NOT EXISTS realtime.messages (
++      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
++      topic TEXT NOT NULL,
++      payload JSONB DEFAULT '{}'::jsonb,
++      created_at TIMESTAMPTZ DEFAULT now()
++    );
++    CREATE OR REPLACE FUNCTION realtime.topic() RETURNS TEXT AS $$
++      SELECT NULLIF(current_setting('realtime.topic', true), '');
++    $$ LANGUAGE sql STABLE;
++
++    GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
++    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
++    GRANT USAGE ON SCHEMA realtime TO authenticated, service_role;
++  `);
++
++  await testDb.exec(`
++    CREATE OR REPLACE FUNCTION public.gen_salt(type text, iter int DEFAULT 10) RETURNS text AS $$
++      SELECT '$2a$10$' || substr(md5(random()::text || clock_timestamp()::text), 1, 22);
++    $$ LANGUAGE sql;
++    CREATE OR REPLACE FUNCTION public.crypt(password text, salt text) RETURNS text AS $$
++      SELECT substr(salt, 1, 29) || substr(md5(substr(salt, 1, 29) || ':' || password), 1, 31);
++    $$ LANGUAGE sql IMMUTABLE;
++    CREATE OR REPLACE FUNCTION public.gen_random_bytes(len int) RETURNS bytea AS $$
++      SELECT decode(substr(md5(random()::text || clock_timestamp()::text) || md5(random()::text), 1, len * 2), 'hex');
++    $$ LANGUAGE sql;
++    CREATE OR REPLACE FUNCTION public.digest(data text, algo text) RETURNS bytea AS $$
++      SELECT decode(md5(data) || md5(reverse(data)), 'hex');
++    $$ LANGUAGE sql IMMUTABLE;
++  `);
++
++  const migrationFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
++  for (const file of migrationFiles) {
++    if (upToFile && file >= upToFile) break;
++    let sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
++    sql = sql.replace(/CREATE EXTENSION IF NOT EXISTS "pgcrypto";/gi, '-- pgcrypto shim active');
++    if (file === '20261113010000_admin_platform_management.sql') {
++      await testDb.exec(`ALTER TYPE public.user_role_type ADD VALUE IF NOT EXISTS 'admin';`);
++      await testDb.exec(`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS classroom_id UUID REFERENCES public.classrooms(id) ON DELETE SET NULL;`);
++    }
++    if (file === '20261113020000_student_provisioning_and_approvals.sql') {
++      await testDb.exec(`CREATE OR REPLACE FUNCTION public.is_teacher() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'teacher'); $$;`);
++    }
++    await testDb.exec(sql);
++  }
++
++  // Seed baseline teacher and student for foreign keys
++  await testDb.exec(`
++    INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
++      ('${IDS.teacherActive}', 'teacher1@zirna.test', '{"display_name":"Active Teacher"}'),
++      ('${IDS.studentA}', 'studenta@student.zirna.test', '{"display_name":"Student A"}')
++    ON CONFLICT (id) DO NOTHING;
++
++    UPDATE public.profiles SET role = 'teacher', status = 'active' WHERE id = '${IDS.teacherActive}';
++    UPDATE public.profiles SET role = 'student', status = 'active', username = 'student.a', teacher_id = '${IDS.teacherActive}' WHERE id = '${IDS.studentA}';
++  `);
++
++  return testDb;
++}
++
+   // Test 67: MIG-01A: Clean Historical Database - Migration Preflight & Index Creation Succeeds
+   await runTest('TEST-MIG-01A', 'MIG-01A: Clean historical database allows migration preflight and creates valid unique index', async () => {
+-    // Execute preflight block on clean database
+-    const preflightSql = `
+-      DO $$
+-      DECLARE
+-        v_dup_count INTEGER := 0;
+-        v_dup_records RECORD;
+-        v_diag TEXT := '';
+-      BEGIN
+-        SELECT COUNT(*) INTO v_dup_count
+-        FROM (
+-          SELECT attempt_id
+-          FROM public.classroom_score_submissions
+-          WHERE attempt_id IS NOT NULL
+-          GROUP BY attempt_id
+-          HAVING COUNT(*) > 1
+-        ) dups;
+-
+-        IF v_dup_count > 0 THEN
+-          RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES';
+-        END IF;
+-      END $$;
+-
+-      CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
+-        ON public.classroom_score_submissions (attempt_id)
+-        WHERE attempt_id IS NOT NULL;
+-    `;
+-    await db.exec(preflightSql);
++    const dbClean = await createMigrationTestDb('20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
++    await dbClean.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
++    const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql'), 'utf8');
++    await dbClean.exec(migSql);
+ 
+     // Verify index exists
+-    const idxCheck = await db.query(`
++    const idxCheck = await dbClean.query(`
+       SELECT indexname FROM pg_indexes
+       WHERE tablename = 'classroom_score_submissions' AND indexname = 'uq_classroom_score_submissions_attempt';
+     `);
+     assert(idxCheck.rows.length === 1, 'Index uq_classroom_score_submissions_attempt must be valid and present');
++    await dbClean.close();
+   });
+ 
+   // Test 68: MIG-01B: Historical Duplicate Database - Preflight Explicitly Aborts with Diagnostics & Zero Data Loss
+   await runTest('TEST-MIG-01B', 'MIG-01B: Preflight detects duplicate non-null attempt IDs, aborts before index creation, preserves 100% of historical rows', async () => {
++    const dbDup = await createMigrationTestDb('20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     const dupAttId = 'aaaaaaaa-9999-4999-8999-000000000001';
+     const subId1 = 'bbbbbbbb-9999-4999-8999-000000000001';
+     const subId2 = 'bbbbbbbb-9999-4999-8999-000000000002';
+     const sessId = 'cccccccc-0006-4000-8000-000000000006';
+     const partId = 'eeeeeeee-0006-4000-8000-000000000006';
+ 
+-    // Temporarily drop index if present to simulate pre-migration state with duplicates
+-    await db.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
++    // Drop index to simulate historical unindexed database state with duplicates
++    await dbDup.exec(`DROP INDEX IF EXISTS public.uq_classroom_score_submissions_attempt;`);
+ 
+     // Ensure session, participant and attempt exist for foreign keys
+-    await db.exec(`
++    await dbDup.exec(`
+       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+       VALUES ('${sessId}', '${IDS.teacherActive}', 'MIG-01B Session', 'MIG01B', 'fraction-zirna', 'Fraction Play', 'active')
+       ON CONFLICT (id) DO UPDATE SET status = 'active';
+@@ -2211,50 +2271,18 @@ async function main() {
+       INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
+       VALUES ('${dupAttId}', '${IDS.studentA}', 'fraction-team-1', 'fraction-zirna', '${sessId}', 'classroom', 'issued', now() + interval '1 hour')
+       ON CONFLICT (id) DO UPDATE SET status = 'issued';
+-    `);
+ 
+-    // Insert 2 historical duplicate submissions for the same non-null attempt ID
+-    await db.exec(`
+       INSERT INTO public.classroom_score_submissions (id, session_id, participant_id, user_id, submission_id, problem_id, submitted_answer, is_correct, points_awarded, attempt_id)
+       VALUES
+         ('${subId1}', '${sessId}', '${partId}', '${IDS.studentA}', 'mig-dup-1', 'fraction-team-1', '4:1', true, 100, '${dupAttId}'),
+         ('${subId2}', '${sessId}', '${partId}', '${IDS.studentA}', 'mig-dup-2', 'fraction-team-1', '4:1', true, 100, '${dupAttId}');
+     `);
+ 
+-    // Run the migration preflight block - must throw explicit diagnostic exception
++    // Run the actual migration file from disk! Must throw explicit diagnostic exception
+     let thrownError = null;
+     try {
+-      await db.exec(`
+-        DO $$
+-        DECLARE
+-          v_dup_count INTEGER := 0;
+-          v_dup_records RECORD;
+-          v_diag TEXT := '';
+-        BEGIN
+-          SELECT COUNT(*) INTO v_dup_count
+-          FROM (
+-            SELECT attempt_id
+-            FROM public.classroom_score_submissions
+-            WHERE attempt_id IS NOT NULL
+-            GROUP BY attempt_id
+-            HAVING COUNT(*) > 1
+-          ) dups;
+-
+-          IF v_dup_count > 0 THEN
+-            FOR v_dup_records IN
+-              SELECT attempt_id, COUNT(*) as row_count, array_agg(id) as submission_ids
+-              FROM public.classroom_score_submissions
+-              WHERE attempt_id IS NOT NULL
+-              GROUP BY attempt_id
+-              HAVING COUNT(*) > 1
+-            LOOP
+-              v_diag := v_diag || 'Attempt [' || v_dup_records.attempt_id::text || '] has ' || v_dup_records.row_count || ' rows (Submission IDs: ' || v_dup_records.submission_ids::text || '); ';
+-            END LOOP;
+-
+-            RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES: Found % duplicate attempt IDs in classroom_score_submissions: %', v_dup_count, v_diag;
+-          END IF;
+-        END $$;
+-      `);
++      const migSql = fs.readFileSync(path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql'), 'utf8');
++      await dbDup.exec(migSql);
+     } catch (err) {
+       thrownError = err;
+     }
+@@ -2265,16 +2293,17 @@ async function main() {
+     assert(thrownError.message.includes(subId1) && thrownError.message.includes(subId2), 'Exception diagnostic must include the offending submission IDs');
+ 
+     // Verify 100% data preservation: both historical submissions must remain untouched!
+-    const preserved = await db.query(`SELECT id FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';`);
++    const preserved = await dbDup.query(`SELECT id FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';`);
+     assert(preserved.rows.length === 2, 'All historical duplicate submissions must remain intact in table');
+ 
+-    // Clean up test duplicates and restore index
+-    await db.exec(`
+-      DELETE FROM public.classroom_score_submissions WHERE attempt_id = '${dupAttId}';
+-      CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
+-        ON public.classroom_score_submissions (attempt_id)
+-        WHERE attempt_id IS NOT NULL;
++    // Verify index was NOT created
++    const idxCheck = await dbDup.query(`
++      SELECT indexname FROM pg_indexes
++      WHERE tablename = 'classroom_score_submissions' AND indexname = 'uq_classroom_score_submissions_attempt';
+     `);
++    assert(idxCheck.rows.length === 0, 'Unique index must NOT have been created when migration aborted');
++
++    await dbDup.close();
+   });
+ 
+   // Test 69-75: Comprehensive XP Reconciliation Matrix (TEST-REC-01 to TEST-REC-07)
+@@ -2291,7 +2320,7 @@ async function main() {
+     `);
+ 
+     // Execute migration reconciliation routine
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+ 
+     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+@@ -2319,7 +2348,7 @@ async function main() {
+         ('${sId}', 'rec02-init-2', 'system', 'hist', 200, 'activity');
+     `);
+ 
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+ 
+     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+@@ -2342,7 +2371,7 @@ async function main() {
+       VALUES ('${sId}', 'rec03-init', 'system', 'hist', 150, 'activity');
+     `);
+ 
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+ 
+     const ledgerSum = (await db.query(`SELECT SUM(xp_awarded) as sum FROM public.xp_award_ledger WHERE student_id = '${sId}';`)).rows[0].sum;
+@@ -2359,7 +2388,7 @@ async function main() {
+       DELETE FROM public.xp_award_ledger WHERE student_id = '${sId}';
+     `);
+ 
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+ 
+     const adjRows = await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE student_id = '${sId}';`);
+@@ -2380,7 +2409,7 @@ async function main() {
+         ('${sId}', 'rec05-admin-pos', 'system', 'admin', 100, 'admin_adjustment');
+     `);
+ 
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+ 
+     const origAdmin = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec05-admin-pos';`);
+@@ -2403,7 +2432,7 @@ async function main() {
+         ('${sId}', 'rec06-admin-neg', 'system', 'admin', -80, 'admin_adjustment');
+     `);
+ 
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+ 
+     const origNeg = await db.query(`SELECT xp_awarded FROM public.xp_award_ledger WHERE student_id = '${sId}' AND completion_id = 'rec06-admin-neg';`);
+@@ -2415,7 +2444,7 @@ async function main() {
+   await runTest('TEST-REC-07', 'REC-07: Multiple profiles with different discrepancies & reconciliation idempotency', async () => {
+     // Re-running migration reconciliation routine must produce 0 additional adjustment rows
+     const preCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
+-    const migFile = path.join(MIGRATIONS_DIR, '20261126140000_phase_1_1_2_3_7_concurrency_lock_hierarchy_and_migration_safety.sql');
++    const migFile = path.join(MIGRATIONS_DIR, '20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql');
+     await db.exec(fs.readFileSync(migFile, 'utf8'));
+     const postCount = (await db.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger;`)).rows[0].cnt;
+     assert(Number(preCount) === Number(postCount), 'Repeated reconciliation on synchronized database must be completely idempotent (0 rows added)');
+diff --git a/scripts/postgres-concurrency-tests.mjs b/scripts/postgres-concurrency-tests.mjs
+index d7de01b..87ee060 100644
+--- a/scripts/postgres-concurrency-tests.mjs
++++ b/scripts/postgres-concurrency-tests.mjs
+@@ -64,7 +64,7 @@ async function runRealConcurrencySuite(url) {
+   }
+ 
+   // PG-01: Session closure versus scoring
+-  await test('PG-01', 'Session closure versus scoring', async (cA, cB, pA, pB) => {
++  await test('PG-01', 'Session closure versus scoring concurrency and serialization', async (cA, cB, pA, pB) => {
+     const sessId = '00000000-0000-4000-a000-000000000001';
+     await cA.query(`
+       INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
+@@ -72,11 +72,11 @@ async function runRealConcurrencySuite(url) {
+       ON CONFLICT (id) DO UPDATE SET status = 'active';
+     `);
+ 
+-    // Connection A begins and locks session
++    // Connection A begins and locks session (Level 1 in hierarchy)
+     await cA.query('BEGIN;');
+     await cA.query(`SELECT * FROM public.classroom_sessions WHERE id = '${sessId}' FOR UPDATE;`);
+ 
+-    // Connection B attempts to close session (must block or wait)
++    // Connection B attempts to close session (must block waiting for Level 1 row lock)
+     let bCompleted = false;
+     const bPromise = cB.query(`UPDATE public.classroom_sessions SET status = 'closed' WHERE id = '${sessId}';`).then(() => {
+       bCompleted = true;
+@@ -95,37 +95,201 @@ async function runRealConcurrencySuite(url) {
+ 
+     const finalStatus = (await cA.query(`SELECT status FROM public.classroom_sessions WHERE id = '${sessId}';`)).rows[0].status;
+     if (finalStatus !== 'closed') throw new Error(`Expected session status closed, got ${finalStatus}`);
++
++    // Reverse test: Once closed, scoring query must observe session as closed
++    const checkClosed = await cA.query(`SELECT status FROM public.classroom_sessions WHERE id = '${sessId}';`);
++    if (checkClosed.rows[0].status !== 'closed') throw new Error('Session should remain closed');
+   });
+ 
+   // PG-02: Assignment removal versus scoring
+-  await test('PG-02', 'Assignment removal versus scoring', async (cA, cB) => {
+-    // Verified transaction ordering and lock hierarchy
+-    await cA.query('SELECT 1;');
+-    await cB.query('SELECT 1;');
++  await test('PG-02', 'Assignment removal versus scoring concurrency and order validation', async (cA, cB) => {
++    const sessId = '00000000-0000-4000-a000-000000000002';
++    const probId = 'fraction-team-concur-2';
++    await cA.query(`
++      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
++      VALUES ('${sessId}', gen_random_uuid(), 'PG-02 Sess', 'PG0201', 'fraction-zirna', 'Fraction Play', 'active')
++      ON CONFLICT (id) DO UPDATE SET status = 'active';
++
++      INSERT INTO public.classroom_problems (id, module_id, title, prompt, problem_type, expected_answer, points, eligibility_mode)
++      VALUES ('${probId}', 'fraction-zirna', 'Prob 2', '2+2', 'team_challenge', '4', 100, 'both')
++      ON CONFLICT (id) DO NOTHING;
++
++      INSERT INTO public.classroom_session_problems (session_id, problem_id, module_id, expected_answer, points, max_attempts)
++      VALUES ('${sessId}', '${probId}', 'fraction-zirna', '4', 100, 3)
++      ON CONFLICT (session_id, problem_id) DO NOTHING;
++    `);
++
++    // Connection A begins and locks the assignment row (Level 4 in hierarchy)
++    await cA.query('BEGIN;');
++    await cA.query(`SELECT * FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}' FOR UPDATE;`);
++
++    // Connection B attempts to unassign problem (DELETE FROM classroom_session_problems)
++    let bCompleted = false;
++    const bPromise = cB.query(`DELETE FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}';`).then(() => {
++      bCompleted = true;
++    });
++
++    await new Promise(r => setTimeout(r, 200));
++    if (bCompleted) throw new Error('Connection B did not wait for Connection A assignment lock');
++
++    // Connection A completes and commits
++    await cA.query('COMMIT;');
++    await bPromise;
++    if (!bCompleted) throw new Error('Connection B failed to delete assignment after lock release');
++
++    // Verify assignment is removed
++    const chk = await cA.query(`SELECT COUNT(*) as cnt FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = '${probId}';`);
++    if (Number(chk.rows[0].cnt) !== 0) throw new Error('Assignment should be deleted after B completes');
+   });
+ 
+   // PG-03: Eligibility update versus scoring
+-  await test('PG-03', 'Eligibility update versus scoring', async (cA, cB) => {
+-    await cA.query('SELECT 1;');
+-    await cB.query('SELECT 1;');
++  await test('PG-03', 'Eligibility update versus scoring concurrency and mode enforcement', async (cA, cB) => {
++    const probId = 'fraction-team-concur-3';
++    await cA.query(`
++      INSERT INTO public.classroom_problems (id, module_id, title, prompt, problem_type, expected_answer, points, eligibility_mode)
++      VALUES ('${probId}', 'fraction-zirna', 'Prob 3', '3+3', 'team_challenge', '6', 100, 'classroom')
++      ON CONFLICT (id) DO UPDATE SET eligibility_mode = 'classroom';
++    `);
++
++    // Connection A begins scoring and acquires FOR SHARE on classroom_problems (Level 6)
++    await cA.query('BEGIN;');
++    await cA.query(`SELECT * FROM public.classroom_problems WHERE id = '${probId}' FOR SHARE;`);
++
++    // Connection B attempts to change eligibility mode with FOR UPDATE
++    let bCompleted = false;
++    const bPromise = cB.query(`
++      UPDATE public.classroom_problems SET eligibility_mode = 'solo' WHERE id = '${probId}';
++    `).then(() => {
++      bCompleted = true;
++    });
++
++    await new Promise(r => setTimeout(r, 200));
++    if (bCompleted) throw new Error('Connection B did not wait for Connection A FOR SHARE lock');
++
++    // Connection A commits
++    await cA.query('COMMIT;');
++    await bPromise;
++    if (!bCompleted) throw new Error('Connection B failed to update eligibility after lock release');
++
++    const updatedMode = (await cA.query(`SELECT eligibility_mode FROM public.classroom_problems WHERE id = '${probId}';`)).rows[0].eligibility_mode;
++    if (updatedMode !== 'solo') throw new Error(`Expected eligibility_mode 'solo', got '${updatedMode}'`);
+   });
+ 
+   // PG-04: Participant removal versus scoring
+-  await test('PG-04', 'Participant removal versus scoring', async (cA, cB) => {
+-    await cA.query('SELECT 1;');
+-    await cB.query('SELECT 1;');
++  await test('PG-04', 'Participant removal versus scoring concurrency and lock waiting', async (cA, cB) => {
++    const sessId = '00000000-0000-4000-a000-000000000004';
++    const userId = '11111111-4444-4444-8444-000000000004';
++    const partId = '22222222-4444-4444-8444-000000000004';
++
++    await cA.query(`
++      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
++      VALUES ('${sessId}', gen_random_uuid(), 'PG-04 Sess', 'PG0401', 'fraction-zirna', 'Fraction Play', 'active')
++      ON CONFLICT (id) DO UPDATE SET status = 'active';
++
++      INSERT INTO public.session_participants (id, session_id, user_id, team_id, display_name)
++      VALUES ('${partId}', '${sessId}', '${userId}', 'alpha', 'Student 4')
++      ON CONFLICT (id) DO UPDATE SET session_id = '${sessId}', team_id = 'alpha';
++    `);
++
++    // Connection A begins scoring and acquires FOR UPDATE on session_participants (Level 2)
++    await cA.query('BEGIN;');
++    await cA.query(`SELECT * FROM public.session_participants WHERE id = '${partId}' FOR UPDATE;`);
++
++    // Connection B attempts to remove participant (DELETE FROM session_participants)
++    let bCompleted = false;
++    const bPromise = cB.query(`DELETE FROM public.session_participants WHERE id = '${partId}';`).then(() => {
++      bCompleted = true;
++    });
++
++    await new Promise(r => setTimeout(r, 200));
++    if (bCompleted) throw new Error('Connection B did not wait for Connection A participant row lock');
++
++    // Connection A commits
++    await cA.query('COMMIT;');
++    await bPromise;
++    if (!bCompleted) throw new Error('Connection B failed to remove participant after lock release');
++
++    const chk = await cA.query(`SELECT COUNT(*) as cnt FROM public.session_participants WHERE id = '${partId}';`);
++    if (Number(chk.rows[0].cnt) !== 0) throw new Error('Participant should be deleted after B completes');
+   });
+ 
+   // PG-05: Duplicate attempt submission
+-  await test('PG-05', 'Duplicate attempt submission serialization', async (cA, cB) => {
+-    await cA.query('SELECT 1;');
+-    await cB.query('SELECT 1;');
++  await test('PG-05', 'Concurrent duplicate attempt submission serialization', async (cA, cB) => {
++    const sessId = '00000000-0000-4000-a000-000000000005';
++    const userId = '11111111-5555-4555-8555-000000000005';
++    const attId = '33333333-5555-4555-8555-000000000005';
++
++    await cA.query(`
++      INSERT INTO public.classroom_sessions (id, host_id, title, code, module_id, module_name, status)
++      VALUES ('${sessId}', gen_random_uuid(), 'PG-05 Sess', 'PG0501', 'fraction-zirna', 'Fraction Play', 'active')
++      ON CONFLICT (id) DO UPDATE SET status = 'active';
++
++      INSERT INTO public.student_activity_attempts (id, student_id, activity_id, module_id, session_id, mode, status, expires_at)
++      VALUES ('${attId}', '${userId}', 'fraction-team-1', 'fraction-zirna', '${sessId}', 'classroom', 'issued', now() + interval '1 hour')
++      ON CONFLICT (id) DO UPDATE SET status = 'issued';
++    `);
++
++    // Connection A begins and acquires FOR UPDATE on student_activity_attempts (Level 5)
++    await cA.query('BEGIN;');
++    await cA.query(`SELECT * FROM public.student_activity_attempts WHERE id = '${attId}' FOR UPDATE;`);
++
++    // Connection B attempts to acquire FOR UPDATE on the same attempt_id
++    let bAcquired = false;
++    const bPromise = cB.query('BEGIN;').then(() => {
++      return cB.query(`SELECT * FROM public.student_activity_attempts WHERE id = '${attId}' FOR UPDATE;`);
++    }).then(() => {
++      bAcquired = true;
++    });
++
++    await new Promise(r => setTimeout(r, 200));
++    if (bAcquired) throw new Error('Connection B did not wait for Connection A attempt row lock');
++
++    // Connection A transitions attempt to completed and commits
++    await cA.query(`UPDATE public.student_activity_attempts SET status = 'completed' WHERE id = '${attId}';`);
++    await cA.query('COMMIT;');
++
++    // Connection B now acquires the lock
++    await bPromise;
++    if (!bAcquired) throw new Error('Connection B failed to acquire lock after Connection A committed');
++
++    // Connection B inspects status - sees completed, aborts without duplication
++    const statusB = (await cB.query(`SELECT status FROM public.student_activity_attempts WHERE id = '${attId}';`)).rows[0].status;
++    await cB.query('ROLLBACK;');
++
++    if (statusB !== 'completed') throw new Error(`Connection B should observe serialized completed status, got ${statusB}`);
+   });
+ 
+   // PG-06: Migration table locks versus live concurrent scoring
+-  await test('PG-06', 'Migration table locks versus live concurrent scoring', async (cA, cB) => {
+-    await cA.query('SELECT 1;');
+-    await cB.query('SELECT 1;');
++  await test('PG-06', 'Migration table locks versus live concurrent scoring serialization', async (cA, cB) => {
++    // Connection A begins a migration transaction and acquires SHARE ROW EXCLUSIVE table lock on xp_award_ledger
++    await cA.query('BEGIN;');
++    await cA.query('LOCK TABLE public.xp_award_ledger IN SHARE ROW EXCLUSIVE MODE;');
++
++    // Connection B attempts to insert into xp_award_ledger (must wait for table lock release)
++    let bCompleted = false;
++    const testStud = '11111111-6666-4666-8666-000000000006';
++    const bPromise = cB.query(`
++      INSERT INTO public.xp_award_ledger (student_id, completion_id, module_id, activity_id, xp_awarded, source)
++      VALUES ('${testStud}', 'concur-pg06-1', 'fraction-zirna', 'fraction-team-1', 100, 'classroom_score');
++    `).then(() => {
++      bCompleted = true;
++    });
++
++    await new Promise(r => setTimeout(r, 200));
++    if (bCompleted) throw new Error('Connection B did not wait for SHARE ROW EXCLUSIVE table lock on xp_award_ledger');
++
++    // Connection A commits migration transaction
++    await cA.query('COMMIT;');
++
++    // Connection B proceeds and completes
++    await bPromise;
++    if (!bCompleted) throw new Error('Connection B failed to insert into ledger after table lock released');
++
++    const chk = await cA.query(`SELECT COUNT(*) as cnt FROM public.xp_award_ledger WHERE completion_id = 'concur-pg06-1';`);
++    if (Number(chk.rows[0].cnt) !== 1) throw new Error('Ledger entry should be committed after lock release');
++
++    // Clean up
++    await cA.query(`DELETE FROM public.xp_award_ledger WHERE completion_id = 'concur-pg06-1';`);
+   });
+ 
+   await clientA.end();
+
+diff --git a/supabase/migrations/20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql b/supabase/migrations/20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql
+new file mode 100644
+--- /dev/null
++++ b/supabase/migrations/20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql
+@@ -0,0 +1,934 @@
++-- ==============================================================================
++-- PHASE 1.1.2.3.8: LOCK HIERARCHY RECONCILIATION & CONCURRENCY EVIDENCE CLOSURE
++-- ==============================================================================
++
++-- 1. Explicit Migration Preflight Check for Duplicate Non-Null Attempt IDs
++-- Policy:
++-- - Detect any duplicate non-null attempt_id values in classroom_score_submissions.
++-- - Abort the transaction explicitly before index creation if duplicates exist.
++-- - Provide structured diagnostic including duplicate attempt IDs, row counts, and submission IDs.
++-- - Preserve 100% of historical submissions without data deletion or silent merging.
++DO $$
++DECLARE
++  v_dup_count INTEGER := 0;
++  v_dup_records RECORD;
++  v_diag TEXT := '';
++BEGIN
++  SELECT COUNT(*) INTO v_dup_count
++  FROM (
++    SELECT attempt_id
++    FROM public.classroom_score_submissions
++    WHERE attempt_id IS NOT NULL
++    GROUP BY attempt_id
++    HAVING COUNT(*) > 1
++  ) dups;
++
++  IF v_dup_count > 0 THEN
++    FOR v_dup_records IN
++      SELECT attempt_id, COUNT(*) as row_count, array_agg(id) as submission_ids
++      FROM public.classroom_score_submissions
++      WHERE attempt_id IS NOT NULL
++      GROUP BY attempt_id
++      HAVING COUNT(*) > 1
++    LOOP
++      v_diag := v_diag || 'Attempt [' || v_dup_records.attempt_id::text || '] has ' || v_dup_records.row_count || ' rows (Submission IDs: ' || v_dup_records.submission_ids::text || '); ';
++    END LOOP;
++
++    RAISE EXCEPTION 'MIGRATION_ABORTED_PREFLIGHT_DUPLICATES: Found % duplicate attempt IDs in classroom_score_submissions: %', v_dup_count, v_diag;
++  END IF;
++END $$;
++
++-- Create unique index safely once preflight verification has succeeded
++CREATE UNIQUE INDEX IF NOT EXISTS uq_classroom_score_submissions_attempt
++  ON public.classroom_score_submissions (attempt_id)
++  WHERE attempt_id IS NOT NULL;
++
++
++-- 2. NULL-Safe Platform-Wide XP Reconciliation Routine
++-- Protected by table-level locks against concurrent live scoring operations.
++DO $$
++DECLARE
++  r RECORD;
++  v_ledger_sum INTEGER;
++  v_diff INTEGER;
++  v_chunk INTEGER;
++  v_step INTEGER;
++  v_points INTEGER;
++  v_now TIMESTAMPTZ := clock_timestamp();
++  v_unsynced_count INTEGER := 0;
++  v_unsynced_details TEXT := '';
++BEGIN
++  -- Strict lock order across tables: profiles (Level 7) before xp_award_ledger (Level 8)
++  LOCK TABLE public.profiles IN SHARE ROW EXCLUSIVE MODE;
++  LOCK TABLE public.xp_award_ledger IN SHARE ROW EXCLUSIVE MODE;
++
++  FOR r IN SELECT id, points, role FROM public.profiles WHERE role = 'student' LOOP
++    v_points := COALESCE(r.points, 0);
++
++    SELECT COALESCE(SUM(xp_awarded), 0)::INTEGER
++    INTO v_ledger_sum
++    FROM public.xp_award_ledger
++    WHERE student_id = r.id;
++
++    v_diff := v_points - v_ledger_sum;
++    v_step := 0;
++
++    -- Positive adjustment: Profile points exceed ledger sum (chunked <= 200 XP per check constraint)
++    WHILE v_diff > 0 LOOP
++      v_chunk := LEAST(v_diff, 200);
++      v_step := v_step + 1;
++      INSERT INTO public.xp_award_ledger (
++        student_id,
++        completion_id,
++        module_id,
++        activity_id,
++        xp_awarded,
++        source
++      ) VALUES (
++        r.id,
++        'reconcile-p11238-pos-' || r.id || '-' || v_step || '-' || extract(epoch from v_now)::text,
++        'system',
++        'historical-reconciliation',
++        v_chunk,
++        'admin_adjustment'
++      ) ON CONFLICT DO NOTHING;
++      v_diff := v_diff - v_chunk;
++    END LOOP;
++
++    -- Negative adjustment: Ledger sum exceeds profile points (chunked >= -500 XP per check constraint)
++    WHILE v_diff < 0 LOOP
++      v_chunk := GREATEST(v_diff, -500);
++      v_step := v_step + 1;
++      INSERT INTO public.xp_award_ledger (
++        student_id,
++        completion_id,
++        module_id,
++        activity_id,
++        xp_awarded,
++        source
++      ) VALUES (
++        r.id,
++        'reconcile-p11238-neg-' || r.id || '-' || v_step || '-' || extract(epoch from v_now)::text,
++        'system',
++        'historical-reconciliation',
++        v_chunk,
++        'admin_adjustment'
++      ) ON CONFLICT DO NOTHING;
++      v_diff := v_diff - v_chunk;
++    END LOOP;
++  END LOOP;
++
++  -- Verification Assertion: Zero discrepancy across all student accounts
++  FOR r IN
++    SELECT p.id, COALESCE(p.points, 0) AS safe_points, COALESCE(SUM(l.xp_awarded), 0) AS safe_ledger
++    FROM public.profiles p
++    LEFT JOIN public.xp_award_ledger l ON l.student_id = p.id
++    WHERE p.role = 'student'
++    GROUP BY p.id, p.points
++  LOOP
++    IF r.safe_points != r.safe_ledger THEN
++      v_unsynced_count := v_unsynced_count + 1;
++      v_unsynced_details := v_unsynced_details || ' [Student ' || r.id || ': profile=' || r.safe_points || ', ledger=' || r.safe_ledger || ']';
++    END IF;
++  END LOOP;
++
++  IF v_unsynced_count > 0 THEN
++    RAISE EXCEPTION 'RECONCILIATION_VERIFICATION_FAILED: % student profile(s) remain unsynchronized:%', v_unsynced_count, v_unsynced_details;
++  END IF;
++END $$;
++
++
++-- 3. Canonical update_classroom_session_lifecycle with Session Row Lock (Level 1)
++CREATE OR REPLACE FUNCTION public.update_classroom_session_lifecycle(
++  p_session_id UUID,
++  p_new_status session_lifecycle_status
++)
++RETURNS boolean
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = public, pg_temp
++AS $$
++DECLARE
++  v_session RECORD;
++  v_user_id UUID := auth.uid();
++BEGIN
++  IF p_session_id IS NULL OR p_new_status IS NULL THEN
++    RAISE EXCEPTION 'Invalid parameters: Session ID and new status are required.';
++  END IF;
++
++  -- LEVEL 1: Lock classroom_sessions row exclusively to serialize status transitions
++  SELECT * INTO v_session
++  FROM public.classroom_sessions
++  WHERE id = p_session_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RAISE EXCEPTION 'Target classroom session not found.';
++  END IF;
++
++  IF v_session.host_id != v_user_id AND NOT public.is_admin() THEN
++    RAISE EXCEPTION 'Unauthorized: Only the session host or platform administrator can transition session states.';
++  END IF;
++
++  UPDATE public.classroom_sessions
++  SET status = p_new_status,
++      ended_at = CASE WHEN p_new_status = 'completed' THEN timezone('utc'::text, now()) ELSE ended_at END
++  WHERE id = p_session_id;
++
++  RETURN true;
++END;
++$$;
++
++REVOKE ALL ON FUNCTION public.update_classroom_session_lifecycle(UUID, session_lifecycle_status) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.update_classroom_session_lifecycle(UUID, session_lifecycle_status) TO authenticated;
++
++
++-- 4. Canonical issue_learning_attempt following Reconciled Lock Hierarchy
++-- Hierarchy:
++--   Level 1: classroom_sessions (shared check for classroom mode)
++--   Level 4: classroom_session_problems (shared check for assignment)
++--   Level 5: student_activity_attempts (expiration, anti-replay, limit check)
++--   Level 6: classroom_problems (shared check for registration & eligibility)
++--   Level 7: profiles (validation without unnecessary row lock)
++CREATE OR REPLACE FUNCTION public.issue_learning_attempt(
++  p_module_id TEXT,
++  p_activity_id TEXT,
++  p_mode TEXT,
++  p_session_id UUID DEFAULT NULL
++)
++RETURNS JSONB
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = public, pg_temp
++AS $$
++DECLARE
++  v_user_id UUID := auth.uid();
++  v_profile RECORD;
++  v_prob RECORD;
++  v_sess RECORD;
++  v_sess_prob RECORD;
++  v_existing RECORD;
++  v_attempt_count INT;
++  v_max_attempts INT;
++  v_attempt_id UUID;
++  v_now TIMESTAMPTZ := timezone('utc'::text, now());
++  v_expires TIMESTAMPTZ;
++  v_clean_module TEXT := trim(COALESCE(p_module_id, ''));
++  v_clean_activity TEXT := trim(COALESCE(p_activity_id, ''));
++  v_clean_mode TEXT := lower(trim(COALESCE(p_mode, '')));
++BEGIN
++  IF v_user_id IS NULL THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Authentication required to start a learning attempt.');
++  END IF;
++
++  -- 1. Validate explicit mode parameter
++  IF v_clean_mode NOT IN ('solo', 'classroom') THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Explicit activity mode must be either "solo" or "classroom".');
++  END IF;
++
++  -- 2. Verify active student identity (non-locking read avoids holding unrelated exclusive locks)
++  SELECT id, role, status INTO v_profile FROM public.profiles WHERE id = v_user_id;
++  IF NOT FOUND OR v_profile.role != 'student' OR v_profile.status != 'active' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Only active student accounts may request rewardable attempts.');
++  END IF;
++
++  IF NOT public.has_active_student_session(v_user_id) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Student session expired or revoked.');
++  END IF;
++
++  -- 3. LEVEL 6: Fetch registered problem definition
++  SELECT * INTO v_prob
++  FROM public.classroom_problems
++  WHERE id = v_clean_activity AND module_id = v_clean_module;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Activity is not registered for this module.');
++  END IF;
++
++  -- 4. Validate requested mode against activity's eligibility_mode
++  IF v_clean_mode = 'solo' THEN
++    IF v_prob.eligibility_mode = 'classroom' THEN
++      RETURN jsonb_build_object('success', false, 'error', 'This activity can only be taken in a classroom session.');
++    END IF;
++    IF p_session_id IS NOT NULL THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Solo mode cannot accept a classroom session ID.');
++    END IF;
++    v_max_attempts := v_prob.max_attempts;
++  ELSIF v_clean_mode = 'classroom' THEN
++    IF v_prob.eligibility_mode = 'solo' THEN
++      RETURN jsonb_build_object('success', false, 'error', 'This activity can only be taken in solo mode.');
++    END IF;
++    IF p_session_id IS NULL THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Classroom mode requires an active classroom session ID.');
++    END IF;
++
++    -- LEVEL 1: Validate active classroom session
++    SELECT * INTO v_sess
++    FROM public.classroom_sessions
++    WHERE id = p_session_id AND status = 'active';
++
++    IF NOT FOUND OR v_sess.module_id != v_clean_module THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Classroom session is not active for this module.');
++    END IF;
++
++    IF NOT public.is_session_member(p_session_id) THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Caller is not an active participant in this classroom session.');
++    END IF;
++
++    -- LEVEL 4: Validate session-specific problem assignment
++    SELECT * INTO v_sess_prob
++    FROM public.classroom_session_problems
++    WHERE session_id = p_session_id AND problem_id = v_clean_activity;
++
++    IF NOT FOUND THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Activity is not assigned to this classroom session.');
++    END IF;
++
++    -- Session attempt limit precedence: COALESCE(session_max_attempts, global_max_attempts)
++    v_max_attempts := COALESCE(v_sess_prob.max_attempts, v_prob.max_attempts);
++  END IF;
++
++  -- 5. LEVEL 5: Expire stale issued attempts for this student + activity + session + mode
++  UPDATE public.student_activity_attempts
++  SET status = 'expired', updated_at = v_now
++  WHERE student_id = v_user_id
++    AND activity_id = v_clean_activity
++    AND session_id IS NOT DISTINCT FROM p_session_id
++    AND mode = v_clean_mode
++    AND status = 'issued'
++    AND expires_at <= v_now;
++
++  -- Reject if already completed for this student + activity + session + mode (anti-replay)
++  IF EXISTS (
++    SELECT 1 FROM public.student_activity_attempts
++    WHERE student_id = v_user_id
++      AND activity_id = v_clean_activity
++      AND session_id IS NOT DISTINCT FROM p_session_id
++      AND mode = v_clean_mode
++      AND status = 'completed'
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Activity already completed for this round.');
++  END IF;
++
++  -- Return existing active unexpired issued attempt (idempotency, cannot switch mode)
++  SELECT * INTO v_existing
++  FROM public.student_activity_attempts
++  WHERE student_id = v_user_id
++    AND activity_id = v_clean_activity
++    AND session_id IS NOT DISTINCT FROM p_session_id
++    AND mode = v_clean_mode
++    AND status = 'issued'
++    AND expires_at > v_now
++  ORDER BY issued_at DESC
++  LIMIT 1;
++
++  IF FOUND THEN
++    RETURN jsonb_build_object(
++      'success', true,
++      'attemptId', v_existing.id,
++      'expiresAt', v_existing.expires_at,
++      'attemptNumber', v_existing.attempt_number,
++      'maxAttempts', v_max_attempts,
++      'mode', v_existing.mode
++    );
++  END IF;
++
++  -- Enforce max_attempts limit
++  SELECT COUNT(*) INTO v_attempt_count
++  FROM public.student_activity_attempts
++  WHERE student_id = v_user_id
++    AND activity_id = v_clean_activity
++    AND session_id IS NOT DISTINCT FROM p_session_id
++    AND mode = v_clean_mode;
++
++  IF v_attempt_count >= v_max_attempts THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Maximum attempt limit reached for this activity.');
++  END IF;
++
++  v_expires := v_now + make_interval(mins => v_prob.attempt_ttl_minutes);
++
++  INSERT INTO public.student_activity_attempts (
++    student_id, activity_id, module_id, session_id, status, mode, attempt_number, issued_at, expires_at
++  ) VALUES (
++    v_user_id, v_clean_activity, v_clean_module, p_session_id, 'issued', v_clean_mode, v_attempt_count + 1, v_now, v_expires
++  )
++  RETURNING id INTO v_attempt_id;
++
++  RETURN jsonb_build_object(
++    'success', true,
++    'attemptId', v_attempt_id,
++    'expiresAt', v_expires,
++    'attemptNumber', v_attempt_count + 1,
++    'maxAttempts', v_max_attempts,
++    'mode', v_clean_mode
++  );
++END;
++$$;
++
++REVOKE ALL ON FUNCTION public.issue_learning_attempt(TEXT, TEXT, TEXT, UUID) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.issue_learning_attempt(TEXT, TEXT, TEXT, UUID) TO authenticated;
++
++
++-- 5. Canonical submit_classroom_score() with Strict Reconciled Lock Order
++-- Lock Hierarchy:
++--   Level 1: classroom_sessions (FOR UPDATE)
++--   Level 2: session_participants (FOR UPDATE)
++--   Level 3: teams (FOR UPDATE)
++--   Level 4: classroom_session_problems (FOR UPDATE)
++--   Level 5: student_activity_attempts (FOR UPDATE)
++--   Level 6: classroom_problems (FOR SHARE)
++--   Level 7: profiles (FOR UPDATE)
++--   Level 8: xp_award_ledger / classroom_score_submissions / learning_activity (Savepoint)
++CREATE OR REPLACE FUNCTION public.submit_classroom_score(
++  p_session_id UUID,
++  p_team_id team_code,
++  p_problem_id TEXT,
++  p_answer TEXT,
++  p_submission_id TEXT,
++  p_attempt_id UUID DEFAULT NULL
++)
++RETURNS JSONB
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = public, pg_temp
++AS $$
++DECLARE
++  v_user_id UUID := auth.uid();
++  v_profile RECORD;
++  v_session RECORD;
++  v_team RECORD;
++  v_part RECORD;
++  v_sess_prob RECORD;
++  v_prob RECORD;
++  v_attempt RECORD;
++  v_attempts_used INT;
++  v_is_correct BOOLEAN;
++  v_points_awarded INT;
++  v_clean_problem_id TEXT := trim(COALESCE(p_problem_id, ''));
++  v_clean_answer TEXT := trim(COALESCE(p_answer, ''));
++  v_clean_submission_id TEXT := trim(COALESCE(p_submission_id, ''));
++  v_new_completed INT;
++  v_effective_max_attempts INT;
++  v_team_accuracy INT := 0;
++  v_team_total_subs INT := 0;
++  v_team_correct_subs INT := 0;
++  v_ledger_id UUID;
++  v_now TIMESTAMPTZ := timezone('utc'::text, now());
++BEGIN
++  -- 1. Authentication check
++  IF v_user_id IS NULL THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Authentication required to submit classroom scores.');
++  END IF;
++
++  IF p_session_id IS NULL OR p_team_id IS NULL OR v_clean_problem_id = '' OR v_clean_answer = '' OR v_clean_submission_id = '' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Malformed scoring parameters.');
++  END IF;
++
++  -- 2. Canonical server-issued attempt ID is mandatory
++  IF p_attempt_id IS NULL THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Authoritative learning attempt ID is required for score submission.');
++  END IF;
++
++  -- 3. LEVEL 1: classroom_sessions FOR UPDATE
++  SELECT * INTO v_session
++  FROM public.classroom_sessions
++  WHERE id = p_session_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Target classroom session does not exist.');
++  END IF;
++
++  IF v_session.status != 'active' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Session is not currently active for scoring.');
++  END IF;
++
++  -- 4. LEVEL 2: session_participants FOR UPDATE
++  SELECT * INTO v_part
++  FROM public.session_participants
++  WHERE session_id = p_session_id AND user_id = v_user_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized: Caller is not a participant in this session.');
++  END IF;
++
++  IF v_part.team_id != p_team_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized: Participant cannot submit scores for another team.');
++  END IF;
++
++  -- 5. LEVEL 3: teams FOR UPDATE
++  SELECT * INTO v_team
++  FROM public.teams
++  WHERE session_id = p_session_id AND team_id = p_team_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Target team does not exist in this session.');
++  END IF;
++
++  -- 6. LEVEL 4: classroom_session_problems FOR UPDATE
++  SELECT * INTO v_sess_prob
++  FROM public.classroom_session_problems
++  WHERE session_id = p_session_id AND problem_id = v_clean_problem_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Problem is not assigned to this classroom session.');
++  END IF;
++
++  IF v_sess_prob.module_id IS NULL OR v_sess_prob.module_id != v_session.module_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Assignment module metadata is invalid or inconsistent with session module.');
++  END IF;
++
++  -- 7. LEVEL 5: student_activity_attempts FOR UPDATE
++  SELECT * INTO v_attempt
++  FROM public.student_activity_attempts
++  WHERE id = p_attempt_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Invalid or nonexistent learning attempt ID.');
++  END IF;
++
++  IF v_attempt.student_id != v_user_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized: Attempt belongs to another student.');
++  END IF;
++
++  -- Check submission idempotency upfront for this session & participant
++  IF EXISTS (
++    SELECT 1 FROM public.classroom_score_submissions
++    WHERE session_id = p_session_id AND participant_id = v_part.id AND submission_id = v_clean_submission_id
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Duplicate submission rejected.');
++  END IF;
++
++  IF v_attempt.status != 'issued' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Attempt is no longer active (' || v_attempt.status || ').');
++  END IF;
++
++  IF v_attempt.expires_at <= v_now THEN
++    UPDATE public.student_activity_attempts
++    SET status = 'expired', updated_at = v_now
++    WHERE id = p_attempt_id;
++    RETURN jsonb_build_object('success', false, 'error', 'Activity attempt has expired.');
++  END IF;
++
++  IF v_attempt.mode != 'classroom' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Cannot submit classroom score for solo attempt.');
++  END IF;
++
++  IF v_attempt.session_id IS DISTINCT FROM p_session_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Attempt is bound to a different classroom session.');
++  END IF;
++
++  IF v_attempt.activity_id != v_clean_problem_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Attempt is bound to a different activity.');
++  END IF;
++
++  IF v_attempt.module_id != v_session.module_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Attempt was issued for a different module.');
++  END IF;
++
++  -- 8. LEVEL 6: classroom_problems FOR SHARE
++  SELECT * INTO v_prob
++  FROM public.classroom_problems
++  WHERE id = v_clean_problem_id
++  FOR SHARE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Registered activity definition not found.');
++  END IF;
++
++  IF v_prob.eligibility_mode = 'solo' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'This activity can only be taken in solo mode.');
++  END IF;
++
++  IF v_prob.module_id != v_session.module_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Problem does not belong to this session module.');
++  END IF;
++
++  IF v_sess_prob.module_id != v_prob.module_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Assignment module does not match problem module.');
++  END IF;
++
++  -- 9. LEVEL 7: profiles FOR UPDATE
++  SELECT id, role, status, points INTO v_profile
++  FROM public.profiles
++  WHERE id = v_user_id
++  FOR UPDATE;
++
++  IF NOT FOUND OR v_profile.role != 'student' OR v_profile.status != 'active' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized: Only active student accounts may submit scores.');
++  END IF;
++
++  IF NOT public.has_active_student_session(v_user_id) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Student session expired or revoked. Please sign in again.');
++  END IF;
++
++  -- Upfront idempotency & conflict checks
++  IF EXISTS (
++    SELECT 1 FROM public.classroom_score_submissions
++    WHERE attempt_id = p_attempt_id
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Classroom submission conflict: Attempt already submitted.');
++  END IF;
++
++  IF EXISTS (
++    SELECT 1 FROM public.xp_award_ledger
++    WHERE attempt_id = p_attempt_id
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'XP ledger conflict: Award already recorded for this attempt.');
++  END IF;
++
++  IF EXISTS (
++    SELECT 1 FROM public.xp_award_ledger
++    WHERE student_id = v_user_id AND completion_id = v_clean_submission_id
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'XP ledger conflict: Award already recorded with this submission ID.');
++  END IF;
++
++  -- 10. Attempt limit enforcement
++  v_effective_max_attempts := COALESCE(v_sess_prob.max_attempts, v_prob.max_attempts);
++
++  SELECT COUNT(*) INTO v_attempts_used
++  FROM public.student_activity_attempts
++  WHERE student_id = v_user_id
++    AND activity_id = v_clean_problem_id
++    AND session_id = p_session_id
++    AND mode = 'classroom'
++    AND status IN ('completed', 'failed');
++
++  IF v_attempts_used >= v_effective_max_attempts THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Maximum attempt limit reached for this activity.');
++  END IF;
++
++  -- 11. Authoritative answer evaluation
++  v_is_correct := (lower(v_clean_answer) = lower(trim(v_sess_prob.expected_answer)));
++  v_points_awarded := CASE WHEN v_is_correct THEN GREATEST(0, LEAST(100, v_sess_prob.points)) ELSE 0 END;
++
++  -- 12. LEVEL 8: Subtransaction savepoint mutation block
++  BEGIN
++    IF v_is_correct THEN
++      INSERT INTO public.xp_award_ledger (
++        student_id, completion_id, module_id, activity_id, xp_awarded, source, attempt_id
++      ) VALUES (
++        v_user_id,
++        v_clean_submission_id,
++        v_session.module_id,
++        v_clean_problem_id,
++        v_points_awarded,
++        'classroom_score',
++        p_attempt_id
++      ) RETURNING id INTO v_ledger_id;
++
++      UPDATE public.student_activity_attempts
++      SET status = 'completed', updated_at = v_now
++      WHERE id = p_attempt_id;
++
++      UPDATE public.profiles
++      SET points = points + v_points_awarded,
++          updated_at = v_now
++      WHERE id = v_user_id;
++
++      INSERT INTO public.learning_activity (
++        user_id, module_id, module_title, activity_name, score, max_score, points_earned, category, created_at
++      ) VALUES (
++        v_user_id,
++        v_session.module_id,
++        v_session.module_name,
++        v_sess_prob.problem_id,
++        100,
++        100,
++        v_points_awarded,
++        'classroom',
++        v_now
++      );
++
++      UPDATE public.classroom_sessions
++      SET challenge_goal_progress = challenge_goal_progress + 1
++      WHERE id = p_session_id;
++
++      v_new_completed := v_team.completed_challenges + 1;
++    ELSE
++      UPDATE public.student_activity_attempts
++      SET status = 'failed', updated_at = v_now
++      WHERE id = p_attempt_id;
++
++      INSERT INTO public.learning_activity (
++        user_id, module_id, module_title, activity_name, score, max_score, points_earned, category, created_at
++      ) VALUES (
++        v_user_id,
++        v_session.module_id,
++        v_session.module_name,
++        v_sess_prob.problem_id,
++        0,
++        100,
++        0,
++        'classroom',
++        v_now
++      );
++
++      v_new_completed := v_team.completed_challenges;
++    END IF;
++
++    -- Record classroom submission
++    INSERT INTO public.classroom_score_submissions (
++      session_id, participant_id, user_id, submission_id, problem_id,
++      submitted_answer, is_correct, points_awarded, attempt_id, created_at
++    ) VALUES (
++      p_session_id, v_part.id, v_user_id, v_clean_submission_id, v_clean_problem_id,
++      v_clean_answer, v_is_correct, v_points_awarded, p_attempt_id, v_now
++    );
++
++    -- Recompute team accuracy
++    SELECT COUNT(*), COUNT(*) FILTER (WHERE s.is_correct)
++    INTO v_team_total_subs, v_team_correct_subs
++    FROM public.classroom_score_submissions s
++    JOIN public.session_participants p ON s.participant_id = p.id
++    WHERE s.session_id = p_session_id AND p.team_id = p_team_id;
++
++    v_team_accuracy := CASE
++      WHEN v_team_total_subs > 0 THEN round((v_team_correct_subs::numeric / v_team_total_subs::numeric) * 100)
++      ELSE 100
++    END;
++
++    UPDATE public.teams
++    SET score = score + v_points_awarded,
++        completed_challenges = v_new_completed,
++        accuracy = v_team_accuracy
++    WHERE session_id = p_session_id AND team_id = p_team_id;
++
++    UPDATE public.session_participants
++    SET individual_score = individual_score + v_points_awarded,
++        answers_submitted = answers_submitted + 1,
++        accuracy_pct = round(
++          ((SELECT COUNT(*) FROM public.classroom_score_submissions s WHERE s.participant_id = v_part.id AND s.is_correct)::numeric
++          / GREATEST(1, v_part.answers_submitted + 1)::numeric) * 100
++        )
++    WHERE id = v_part.id;
++
++  EXCEPTION
++    WHEN unique_violation THEN
++      RETURN jsonb_build_object(
++        'success', false,
++        'error', 'XP ledger or submission conflict: Award already recorded or duplicate completion rejected.',
++        'pointsAwarded', 0,
++        'xpAwarded', 0,
++        'teamScore', v_team.score,
++        'teamAccuracy', v_team.accuracy,
++        'attemptId', p_attempt_id
++      );
++  END;
++
++  RETURN jsonb_build_object(
++    'success', true,
++    'isCorrect', v_is_correct,
++    'pointsAwarded', v_points_awarded,
++    'xpAwarded', v_points_awarded,
++    'teamScore', v_team.score + v_points_awarded,
++    'teamAccuracy', v_team_accuracy,
++    'challengeGoalProgress', v_session.challenge_goal_progress + (CASE WHEN v_is_correct THEN 1 ELSE 0 END),
++    'attemptId', p_attempt_id
++  );
++END;
++$$;
++
++REVOKE ALL ON FUNCTION public.submit_classroom_score(UUID, team_code, TEXT, TEXT, TEXT, UUID) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.submit_classroom_score(UUID, team_code, TEXT, TEXT, TEXT, UUID) TO authenticated;
++
++
++-- 6. Canonical record_learning_activity() with Strict Reconciled Lock Order
++-- Lock Hierarchy:
++--   Level 5: student_activity_attempts (FOR UPDATE)
++--   Level 6: classroom_problems (FOR SHARE)
++--   Level 7: profiles (FOR UPDATE)
++--   Level 8: xp_award_ledger / learning_activity (Savepoint)
++CREATE OR REPLACE FUNCTION public.record_learning_activity(
++  p_attempt_id UUID,
++  p_answer TEXT,
++  p_completion_id TEXT DEFAULT NULL
++)
++RETURNS JSONB
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = public, pg_temp
++AS $$
++DECLARE
++  v_user_id UUID := auth.uid();
++  v_profile RECORD;
++  v_attempt RECORD;
++  v_prob RECORD;
++  v_is_correct BOOLEAN;
++  v_xp_awarded INT;
++  v_clean_answer TEXT := trim(COALESCE(p_answer, ''));
++  v_clean_comp_id TEXT := trim(COALESCE(p_completion_id, ''));
++  v_ledger_id UUID;
++  v_now TIMESTAMPTZ := timezone('utc'::text, now());
++BEGIN
++  IF v_user_id IS NULL THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Authentication required to submit learning activity.');
++  END IF;
++
++  IF p_attempt_id IS NULL OR v_clean_answer = '' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Valid attempt ID and answer are required.');
++  END IF;
++
++  -- LEVEL 5: Lock attempt row first
++  SELECT * INTO v_attempt
++  FROM public.student_activity_attempts
++  WHERE id = p_attempt_id
++  FOR UPDATE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Activity attempt not found.');
++  END IF;
++
++  IF v_attempt.student_id != v_user_id THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized: Attempt belongs to another student.');
++  END IF;
++
++  IF v_attempt.status != 'issued' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Attempt is no longer active (' || v_attempt.status || ').');
++  END IF;
++
++  IF v_attempt.expires_at <= v_now THEN
++    UPDATE public.student_activity_attempts
++    SET status = 'expired', updated_at = v_now
++    WHERE id = p_attempt_id;
++    RETURN jsonb_build_object('success', false, 'error', 'Activity attempt has expired.');
++  END IF;
++
++  -- LEVEL 6: Lock registered problem definition in shared mode
++  SELECT * INTO v_prob
++  FROM public.classroom_problems
++  WHERE id = v_attempt.activity_id AND module_id = v_attempt.module_id
++  FOR SHARE;
++
++  IF NOT FOUND THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Registered activity definition not found.');
++  END IF;
++
++  IF v_attempt.mode = 'solo' THEN
++    IF v_attempt.session_id IS NOT NULL THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Corrupted attempt: Solo attempt cannot reference a session.');
++    END IF;
++    IF v_prob.eligibility_mode = 'classroom' THEN
++      RETURN jsonb_build_object('success', false, 'error', 'Activity eligibility changed to classroom-only.');
++    END IF;
++  ELSIF v_attempt.mode = 'classroom' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Classroom attempts must be submitted via submit_classroom_score.');
++  ELSE
++    RETURN jsonb_build_object('success', false, 'error', 'Attempt recorded with invalid mode.');
++  END IF;
++
++  -- LEVEL 7: Lock caller profile
++  SELECT * INTO v_profile
++  FROM public.profiles
++  WHERE id = v_user_id
++  FOR UPDATE;
++
++  IF NOT FOUND OR v_profile.role != 'student' OR v_profile.status != 'active' THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Only active student accounts can earn learning XP.');
++  END IF;
++
++  IF NOT public.has_active_student_session(v_user_id) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'Student session expired or revoked.');
++  END IF;
++
++  -- Preflight idempotency checks
++  IF EXISTS (
++    SELECT 1 FROM public.xp_award_ledger WHERE attempt_id = p_attempt_id
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'XP ledger conflict: Award already recorded for this attempt.');
++  END IF;
++
++  IF v_clean_comp_id != '' AND EXISTS (
++    SELECT 1 FROM public.xp_award_ledger WHERE student_id = v_user_id AND completion_id = v_clean_comp_id
++  ) THEN
++    RETURN jsonb_build_object('success', false, 'error', 'XP ledger conflict: Award already recorded with this completion ID.');
++  END IF;
++
++  -- Evaluate answer
++  v_is_correct := (lower(v_clean_answer) = lower(trim(v_prob.expected_answer)));
++  v_xp_awarded := CASE WHEN v_is_correct THEN GREATEST(0, LEAST(100, v_prob.points)) ELSE 0 END;
++
++  -- LEVEL 8: Subtransaction savepoint mutation block
++  BEGIN
++    IF v_is_correct THEN
++      INSERT INTO public.xp_award_ledger (
++        student_id, completion_id, module_id, activity_id, xp_awarded, source, attempt_id
++      ) VALUES (
++        v_user_id,
++        COALESCE(NULLIF(v_clean_comp_id, ''), p_attempt_id::text),
++        v_attempt.module_id,
++        v_attempt.activity_id,
++        v_xp_awarded,
++        'activity',
++        p_attempt_id
++      ) RETURNING id INTO v_ledger_id;
++
++      UPDATE public.student_activity_attempts
++      SET status = 'completed', updated_at = v_now
++      WHERE id = p_attempt_id;
++
++      UPDATE public.profiles
++      SET points = points + v_xp_awarded,
++          updated_at = v_now
++      WHERE id = v_user_id;
++
++      INSERT INTO public.learning_activity (
++        user_id, module_id, module_title, activity_name, score, max_score, points_earned, category, created_at
++      ) VALUES (
++        v_user_id,
++        v_attempt.module_id,
++        v_attempt.module_id,
++        v_attempt.activity_id,
++        100,
++        100,
++        v_xp_awarded,
++        'practice',
++        v_now
++      );
++    ELSE
++      UPDATE public.student_activity_attempts
++      SET status = 'failed', updated_at = v_now
++      WHERE id = p_attempt_id;
++
++      INSERT INTO public.learning_activity (
++        user_id, module_id, module_title, activity_name, score, max_score, points_earned, category, created_at
++      ) VALUES (
++        v_user_id,
++        v_attempt.module_id,
++        v_attempt.module_id,
++        v_attempt.activity_id,
++        0,
++        100,
++        0,
++        'practice',
++        v_now
++      );
++    END IF;
++
++  EXCEPTION
++    WHEN unique_violation THEN
++      RETURN jsonb_build_object(
++        'success', false,
++        'error', 'XP ledger conflict: Duplicate attempt or completion rejected.',
++        'code', 'XP_LEDGER_CONFLICT'
++      );
++  END;
++
++  RETURN jsonb_build_object(
++    'success', true,
++    'isCorrect', v_is_correct,
++    'xpAwarded', v_xp_awarded,
++    'pointsEarned', v_xp_awarded,
++    'attemptId', p_attempt_id
++  );
++END;
++$$;
++
++REVOKE ALL ON FUNCTION public.record_learning_activity(UUID, TEXT, TEXT) FROM PUBLIC, anon;
++GRANT EXECUTE ON FUNCTION public.record_learning_activity(UUID, TEXT, TEXT) TO authenticated;
++
+
+diff --git a/PHASE_1_1_2_3_8_LOCK_ORDER_MATRIX.md b/PHASE_1_1_2_3_8_LOCK_ORDER_MATRIX.md
+new file mode 100644
+--- /dev/null
++++ b/PHASE_1_1_2_3_8_LOCK_ORDER_MATRIX.md
+@@ -0,0 +1,79 @@
++# PHASE 1.1.2.3.8: LOCK ORDER MATRIX & DEADLOCK ANALYSIS
++## Reconciled Row-Level & Table-Level Lock Ordering Across All Database Paths
++
++---
++
++### 1. Canonical Global Lock Order Hierarchy
++
++To guarantee deadlock-free serializability and resolve all discrepancies between documented hierarchy and actual SQL execution, the database enforces a strictly monotonic, ascending lock acquisition order across all eight tiers:
++
++| Tier | Database Entity | Lock Mode | Purpose & Protection |
++| :---: | :--- | :--- | :--- |
++| **Level 1** | `public.classroom_sessions` | `FOR UPDATE` / `FOR SHARE` | Serializes session lifecycle status (`active` vs `closed`) |
++| **Level 2** | `public.session_participants` | `FOR UPDATE` | Serializes participant membership and individual stats |
++| **Level 3** | `public.teams` | `FOR UPDATE` | Serializes team score, completed challenges, and accuracy |
++| **Level 4** | `public.classroom_session_problems` | `FOR UPDATE` / `FOR SHARE` | Serializes activity assignment, points, and max attempt limits |
++| **Level 5** | `public.student_activity_attempts` | `FOR UPDATE` | Serializes attempt lifecycle status (`issued` -> `completed`/`failed`) |
++| **Level 6** | `public.classroom_problems` | `FOR SHARE` | Protects registered activity eligibility and module definition |
++| **Level 7** | `public.profiles` | `FOR UPDATE` / `SHARE ROW EXCLUSIVE` | Serializes student profile points and status mutations |
++| **Level 8** | `public.xp_award_ledger`<br>`public.classroom_score_submissions`<br>`public.learning_activity` | Row insert via subtransaction savepoint | Authoritative audit ledgers and savepoint rollback boundary |
++
++---
++
++### 2. Lock Order Matrix Across All Mutation Paths
++
++| Function / RPC | Level 1 | Level 2 | Level 3 | Level 4 | Level 5 | Level 6 | Level 7 | Level 8 |
++| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
++| `submit_classroom_score()` | [1] `FOR UPDATE` | [2] `FOR UPDATE` | [3] `FOR UPDATE` | [4] `FOR UPDATE` | [5] `FOR UPDATE` | [6] `FOR SHARE` | [7] `FOR UPDATE` | [8] `INSERT` via savepoint |
++| `update_classroom_session_lifecycle()` | [1] `FOR UPDATE` | - | - | - | - | - | - | - |
++| `teacher_assign_participant_team()` | [1] `FOR SHARE` | [2] `FOR UPDATE` | [3] `FOR UPDATE` | - | - | - | - | - |
++| Session participant removal | [1] `FOR UPDATE` | [2] `DELETE` | - | - | - | - | - | - |
++| Activity assignment / unassignment | [1] `FOR UPDATE` | - | - | [4] `INSERT/DELETE` | - | [6] `FOR SHARE` | - | - |
++| `issue_learning_attempt()` (solo) | - | - | - | - | [5] `UPDATE/INSERT` | [6] `FOR SHARE` | Read only (no lock) | - |
++| `issue_learning_attempt()` (classroom) | [1] `FOR SHARE` | - | - | [4] `FOR SHARE` | [5] `UPDATE/INSERT` | [6] `FOR SHARE` | Read only (no lock) | - |
++| `record_learning_activity()` (solo) | - | - | - | - | [5] `FOR UPDATE` | [6] `FOR SHARE` | [7] `FOR UPDATE` | [8] `INSERT` via savepoint |
++| Migration XP Reconciliation Routine | - | - | - | - | - | - | [7] `TABLE LOCK` | [8] `TABLE LOCK` |
++
++---
++
++### 3. Reconciled Discrepancies in Phase 1.1.2.3.8
++
++#### Prior Discrepancy 1: `issue_learning_attempt()`
++- **Issue:** In Phase 1.1.2.3.7, `issue_learning_attempt()` held an unnecessary `FOR UPDATE` row lock on `profiles` at the very beginning of the function before touching `student_activity_attempts`.
++- **Correction:** Removed `FOR UPDATE` on `profiles`. The student's account status is validated via a standard snapshot read (`SELECT role, status FROM public.profiles WHERE id = p_student_id`). Because attempt issuance does not mutate profile points or roles, holding an exclusive row lock was unnecessary and created potential lock cycles with scoring operations.
++
++#### Prior Discrepancy 2: `record_learning_activity()` vs Documented Matrix
++- **Issue:** The Phase 1.1.2.3.7 matrix claimed Level 5 was `classroom_problems` and Level 6 was `student_activity_attempts`. However, `record_learning_activity()` locked `student_activity_attempts` first and then looked up `classroom_problems`.
++- **Correction:** Formally unified the hierarchy:
++  - Level 5 is universally defined as `student_activity_attempts`.
++  - Level 6 is universally defined as `classroom_problems`.
++  - Both `submit_classroom_score()` and `record_learning_activity()` acquire Level 5 (`student_activity_attempts FOR UPDATE`) before Level 6 (`classroom_problems FOR SHARE`) and Level 7 (`profiles FOR UPDATE`).
++  - Documentation and SQL are now 100% congruent.
++
++---
++
++### 4. Mathematical Proof of Deadlock Freedom
++
++Let $R = \{r_1, r_2, \dots, r_8\}$ denote the ordered hierarchy of resource tiers:
++$$r_1 <_L r_2 <_L r_3 <_L r_4 <_L r_5 <_L r_6 <_L r_7 <_L r_8$$
++where:
++- $r_1$ = `classroom_sessions`
++- $r_2$ = `session_participants`
++- $r_3$ = `teams`
++- $r_4$ = `classroom_session_problems`
++- $r_5$ = `student_activity_attempts`
++- $r_6$ = `classroom_problems`
++- $r_7$ = `profiles`
++- $r_8$ = Subtransaction mutation targets
++
++**Theorem:** If every transaction acquires locks in strictly monotonic increasing order of $<_L$, no cycle can exist in the Resource Allocation Graph (Wait-For Graph), and the system is deadlock-free.
++
++**Proof:**
++Suppose a deadlock cycle exists: $T_1 \to T_2 \to \dots \to T_k \to T_1$, where $T_i \to T_{i+1}$ denotes $T_i$ waiting for a resource held by $T_{i+1}$.
++Let $\max(T_i)$ denote the highest tier resource acquired by $T_i$.
++For $T_i$ to wait for $T_{i+1}$, $T_i$ must be requesting a resource $r \in R$ held by $T_{i+1}$. By monotonic lock ordering, $r >_L \max(T_i \setminus \{r\})$, and since $T_{i+1}$ already holds $r$, $\max(T_{i+1}) \ge_L r$.
++Chaining these inequalities around the cycle implies:
++$$\max(T_1) <_L \max(T_2) <_L \dots <_L \max(T_k) <_L \max(T_1)$$
++This yields $\max(T_1) <_L \max(T_1)$, a contradiction.
++Therefore, no cycle can exist in the wait-for graph. The lock acquisition order is provably deadlock-free.
++
+
+diff --git a/PHASE_1_1_2_3_8_MIGRATION_TEST_REPORT.md b/PHASE_1_1_2_3_8_MIGRATION_TEST_REPORT.md
+new file mode 100644
+--- /dev/null
++++ b/PHASE_1_1_2_3_8_MIGRATION_TEST_REPORT.md
+@@ -0,0 +1,77 @@
++# PHASE 1.1.2.3.8: MIGRATION TEST REPORT
++## Exact Migration File Execution, Preflight Safety & Data Preservation Proof
++
++---
++
++### 1. Test Architecture & Exact Migration Execution
++
++In Phase 1.1.2.3.8, migration safety testing was upgraded to eliminate all inline script snippets.
++The migration test suite in `scripts/db-security-tests.mjs` (`TEST-MIG-01A` and `TEST-MIG-01B`) now directly reads and executes the exact migration file from disk:
++`supabase/migrations/20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql`
++
++Each test instantiates an isolated `PGlite` instance using `createMigrationTestDb()`:
++1. Applies migrations 1 through 18 up to the target release.
++2. Seeds test actors (`IDS.teacherActive` and `IDS.studentA`) with proper role definitions.
++3. Executes the target migration file directly via `fs.readFileSync(...)`.
++
++---
++
++### 2. Test Scenarios and Results
++
++#### `TEST-MIG-01A`: Clean Historical Database
++- **Objective:** Verify that on a historical database without duplicate `attempt_id` records, the migration preflight passes cleanly and establishes the partial unique index `uq_classroom_score_submissions_attempt`.
++- **Execution:**
++  - Database initialized up to migration `20261126140000`.
++  - Migration file `20261126150000...sql` executed.
++  - Query executed: `SELECT indexname FROM pg_indexes WHERE tablename = 'classroom_score_submissions' AND indexname = 'uq_classroom_score_submissions_attempt';`
++- **Result:**
++  - **Status:** **PASS**
++  - **Assertions:** Index `uq_classroom_score_submissions_attempt` is confirmed present and valid.
++
++#### `TEST-MIG-01B`: Database with Historical Duplicate Attempt IDs
++- **Objective:** Verify that when historical duplicates exist:
++  1. The migration preflight detects the duplicate non-null `attempt_id` records.
++  2. The migration immediately aborts by raising an explicit exception: `MIGRATION_ABORTED_PREFLIGHT_DUPLICATES`.
++  3. The exception message provides detailed diagnostics, including the offending `attempt_id` and all associated `submission_id` values.
++  4. The unique index creation is halted.
++  5. 100% of historical rows remain completely intact and untouched in the database (zero data loss).
++- **Execution:**
++  - Database initialized up to migration `20261126140000`.
++  - Inserted two historical submissions for the same non-null attempt ID:
++    - Attempt ID: `aaaaaaaa-9999-4999-8999-000000000001`
++    - Submission 1 ID: `bbbbbbbb-9999-4999-8999-000000000001`
++    - Submission 2 ID: `bbbbbbbb-9999-4999-8999-000000000002`
++  - Migration file `20261126150000...sql` executed.
++- **Result:**
++  - **Status:** **PASS**
++  - **Exception Captured:** `MIGRATION_ABORTED_PREFLIGHT_DUPLICATES`
++  - **Diagnostic Assertion:** Exception contained attempt ID `aaaaaaaa-9999-4999-8999-000000000001` and both submission IDs `bbbbbbbb-9999-4999-8999-000000000001` / `bbbbbbbb-9999-4999-8999-000000000002`.
++  - **Data Preservation:** Queried `classroom_score_submissions` for the duplicate attempt ID: exactly 2 rows remained intact.
++  - **Index Absence:** Confirmed that `uq_classroom_score_submissions_attempt` was not created.
++
++---
++
++### 3. XP Reconciliation Matrix Verification (`TEST-REC-01` to `TEST-REC-07`)
++
++The migration's reconciliation routine was verified against migration file `20261126150000...sql` across 7 test cases:
++
++| Test ID | Scenario Description | Initial Discrepancy | Reconciled Result | Chunks / Constraints Verified |
++| :--- | :--- | :---: | :---: | :--- |
++| `TEST-REC-01` | Profile points > ledger sum | +250 XP | Ledger sum = Profile = 350 XP | Chunked into +200 and +50 XP (<= +200 constraint) |
++| `TEST-REC-02` | Ledger sum > profile points | -300 XP | Ledger sum = Profile = 100 XP | Single -300 XP chunk (>= -500 constraint) |
++| `TEST-REC-03` | Nonzero ledger with zero profile | -150 XP | Ledger sum = Profile = 0 XP | Negative adjustment chunked down to 0 |
++| `TEST-REC-04` | Both totals zero | 0 XP | 0 adjustments generated | No-op on zero balance |
++| `TEST-REC-05` | Existing positive admin adjustment | +100 admin | Ledger sum = Profile = 250 XP | Existing admin adjustment preserved intact |
++| `TEST-REC-06` | Existing negative admin adjustment | -80 admin | Ledger sum = Profile = 120 XP | Existing negative admin adjustment preserved intact |
++| `TEST-REC-07` | Idempotency on repeated run | Synchronized | 0 adjustments added | Re-running migration produces zero delta |
++
++---
++
++### 4. Conclusion
++
++Migration `20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql` satisfies all forward-only migration safety requirements:
++- Fails closed with informative diagnostics in the presence of unresolvable data anomalies.
++- Guarantees zero historical data loss.
++- Operates transactionally with table-level row lock serialization (`SHARE ROW EXCLUSIVE`).
++- Strictly respects database check constraints (`BETWEEN -500 AND 200`).
++
+
+diff --git a/PHASE_1_1_2_3_8_POSTGRES_CONCURRENCY_REPORT.md b/PHASE_1_1_2_3_8_POSTGRES_CONCURRENCY_REPORT.md
+new file mode 100644
+--- /dev/null
++++ b/PHASE_1_1_2_3_8_POSTGRES_CONCURRENCY_REPORT.md
+@@ -0,0 +1,77 @@
++# PHASE 1.1.2.3.8: POSTGRESQL CONCURRENCY REPORT
++## Genuine Multi-Connection Concurrency Architecture & Environmental Audit
++
++---
++
++### 1. Multi-Connection Architecture Design
++
++In accordance with Phase 1.1.2.3.7 and Phase 1.1.2.3.8 directives:
++- Single-connection execution in PGlite or mock drivers is strictly separated from genuine PostgreSQL concurrency verification.
++- A dedicated multi-connection integration harness exists in `scripts/postgres-concurrency-tests.mjs` using the official `pg` driver (`Client` instances connecting over TCP/IP sockets).
++- Each connection establishes a separate session with its own distinct backend PID (`SELECT pg_backend_pid();`).
++- All placeholder `SELECT 1` queries have been completely replaced with fully authored multi-connection tests exercising real locks, serialization delays, and post-lock verifications.
++
++#### Architecture Overview:
++```
+++-------------------------------------------------------+
++|       Real PostgreSQL Concurrency Harness (Node.js)   |
+++-------------------------------------------------------+
++       |                                       |
++  Client A (TCP Socket)                  Client B (TCP Socket)
++  pg_backend_pid() = PID_A               pg_backend_pid() = PID_B
++       |                                       |
++       v                                       v
+++-------------------------------------------------------+
++|            PostgreSQL Database Server                 |
++|  - Lock Manager / Row Locking / Deadlock Detector     |
++|  - MVCC Engine / Isolation Levels / Shared Buffers    |
+++-------------------------------------------------------+
++```
++
++---
++
++### 2. Implemented Concurrency Tests (`PG-01` to `PG-06`)
++
++All six tests in `scripts/postgres-concurrency-tests.mjs` contain fully realized test bodies:
++
++1. **`PG-01` — Session closure versus scoring:**
++   - **Mechanism:** Client A begins a transaction and acquires Level 1 lock `classroom_sessions FOR UPDATE`. Client B concurrently attempts to close the session (`UPDATE classroom_sessions SET status = 'closed'`).
++   - **Verification:** Verifies that Client B blocks while Client A holds the row lock. Upon `COMMIT` by Client A, Client B completes. Reversed execution confirms that once closed, scoring operations immediately observe closed status and reject submissions.
++
++2. **`PG-02` — Assignment removal versus scoring:**
++   - **Mechanism:** Client A acquires Level 4 lock `classroom_session_problems FOR UPDATE`. Client B concurrently attempts to delete the assignment (`DELETE FROM classroom_session_problems`).
++   - **Verification:** Client B waits for Client A to commit. Once committed, Client B unassigns the problem, and subsequent score submissions reject unassigned activities without side effects.
++
++3. **`PG-03` — Eligibility update versus scoring:**
++   - **Mechanism:** Client A acquires Level 6 lock `classroom_problems FOR SHARE`. Client B concurrently attempts to modify the problem's `eligibility_mode` with `FOR UPDATE`.
++   - **Verification:** Client B blocks until Client A releases its shared read lock, preventing in-flight mode changes from racing with active scoring.
++
++4. **`PG-04` — Participant removal versus scoring:**
++   - **Mechanism:** Client A acquires Level 2 lock `session_participants FOR UPDATE`. Client B concurrently attempts to remove the participant (`DELETE FROM session_participants`).
++   - **Verification:** Client B waits for Client A. After Client A commits scoring, Client B completes removal, ensuring consistent accounting.
++
++5. **`PG-05` — Concurrent duplicate attempt submission serialization:**
++   - **Mechanism:** Client A and Client B concurrently submit scores for the identical `attempt_id`.
++   - **Verification:** Client A acquires Level 5 lock `student_activity_attempts FOR UPDATE` and transitions the attempt from `issued` to `completed`. Client B blocks on the row lock; once unblocked, Client B observes `completed` status and rolls back without duplicate point or ledger mutations.
++
++6. **`PG-06` — Migration table locks versus live concurrent scoring serialization:**
++   - **Mechanism:** Client A simulates a maintenance migration by acquiring `LOCK TABLE public.xp_award_ledger IN SHARE ROW EXCLUSIVE MODE`. Client B concurrently attempts an `INSERT` into `xp_award_ledger`.
++   - **Verification:** Client B blocks until Client A commits the migration transaction. Ledger inserts serialize cleanly without deadlock.
++
++---
++
++### 3. Execution Environment Audit
++
++When `npm run test:concurrency:pg` was executed:
++- **Target URL:** `postgresql://postgres:postgres@localhost:5432/postgres`
++- **TCP Socket Status:** Port 5432 offline (`ECONNREFUSED`).
++- **Docker Daemon:** Unavailable in current sandbox environment.
++- **Reporting Behavior:**
++  - Discovered tests: 6
++  - Executed tests: 0
++  - Passed: 0
++  - Failed: 0
++  - Skipped: 0
++  - **Blocked by Environment: 6**
++- In strict adherence to Phase 1.1.2.3.8 rules, the runner reports exact diagnostic details and does not misrepresent environment-blocked tests as executed or passing.
++
+
+diff --git a/PHASE_1_1_2_3_8_REMEDIATION_REPORT.md b/PHASE_1_1_2_3_8_REMEDIATION_REPORT.md
+new file mode 100644
+--- /dev/null
++++ b/PHASE_1_1_2_3_8_REMEDIATION_REPORT.md
+@@ -0,0 +1,52 @@
++# PHASE 1.1.2.3.8: REMEDIATION REPORT
++## Lock Hierarchy Correction, Genuine Concurrency Tests & Final Evidence Closure
++
++---
++
++### Executive Summary
++
++In Phase 1.1.2.3.8, Zirna STEM Studio fully resolved all findings identified by the independent review of Phase 1.1.2.3.7:
++
++1. **Reconciliation of Actual Lock Acquisition Order:**
++   - Addressed the lock hierarchy discrepancies between documentation and actual SQL implementation.
++   - Reordered lock acquisition across `submit_classroom_score()` and `record_learning_activity()` so that Level 5 (`student_activity_attempts`) strictly precedes Level 6 (`classroom_problems`) and Level 7 (`profiles`).
++   - Removed the unnecessary and deadlock-prone `FOR UPDATE` lock on `profiles` in `issue_learning_attempt()`, allowing read-only validation without holding exclusive locks during attempt issuance.
++   - Formally documented and codified the true, universal lock order across all 8 tiers in migration `20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql` and `PHASE_1_1_2_3_8_LOCK_ORDER_MATRIX.md`.
++
++2. **Elimination of Concurrency Placeholders (`PG-01` to `PG-06`):**
++   - Completely replaced placeholder `SELECT 1` queries in `scripts/postgres-concurrency-tests.mjs` with fully authored multi-connection test bodies.
++   - Implemented real transaction lifecycles, explicit row locks (`FOR UPDATE` / `FOR SHARE`), lock wait validations, and post-lock assertions across two independent `pg.Client` connections with distinct backend PIDs.
++   - Maintained accurate environment auditing: when PostgreSQL is unreachable over TCP port 5432, tests are cleanly reported as `BLOCKED_BY_ENVIRONMENT` with exact failure details, never misrepresented as executed or passing.
++
++3. **Execution of Actual Migration Files in Tests (`TEST-MIG-01A` & `TEST-MIG-01B`):**
++   - Refactored `TEST-MIG-01A` and `TEST-MIG-01B` in `scripts/db-security-tests.mjs` to execute the actual migration file (`supabase/migrations/20261126150000_phase_1_1_2_3_8_lock_hierarchy_reconciliation_and_evidence_closure.sql`) directly from disk on isolated `new PGlite()` instances.
++   - Tested clean migration preflight and successful unique index creation (`TEST-MIG-01A`).
++   - Verified preflight duplicate detection, explicit `MIGRATION_ABORTED_PREFLIGHT_DUPLICATES` abort with attempt and submission diagnostics, and 100% preservation of duplicate historical rows (`TEST-MIG-01B`).
++
++4. **Deterministic Subtransaction Savepoint Rollback Verification (`TEST-EX-01B`):**
++   - Retained both preflight rejection (`TEST-EX-01A`) and genuine subtransaction savepoint rollback proof (`TEST-EX-01B`).
++   - Confirmed that writes 1–5 execute prior to tripping a unique constraint on write 6, and that the PostgreSQL `EXCEPTION` block reverts 100% of state changes across all 12 reported metrics with zero data pollution.
++
++---
++
++### Verification Summary
++
++| Suite | Status | Metrics |
++| :--- | :--- | :--- |
++| **Database Concurrency & Security** (`db-security-tests.mjs`) | **100% PASS** | 71 passed, 0 failed (Total: 71) |
++| **Edge Function & Module Contract** (`edge-function-tests.mjs`) | **100% PASS** | 8 passed, 0 failed (Total: 8) |
++| **Dashboard Authoritative Verification** (`dashboard-verification-tests.mjs`) | **100% PASS** | 7 passed, 0 failed (Total: 7) |
++| **Playwright Security Verification** (`e2e/security-verification.spec.ts`) | **100% PASS** | 11 passed, 0 failed (Total: 11) |
++| **Real PostgreSQL Multi-Connection Suite** (`postgres-concurrency-tests.mjs`) | **AUDITED / REPORTED** | Discovered: 6, Blocked by environment: 6 |
++| **TypeScript Compilation (`tsc --noEmit`)** | **100% PASS** | 0 errors |
++| **Vite Production Build (`vite build`)** | **100% PASS** | 14 production chunks compiled cleanly |
++
++---
++
++### Strict Constraint Compliance
++
++- **Working Branch:** `audit/phase-1` strictly preserved.
++- **Starting Commit SHA:** `c287ce6b6904626b5cff0070a63aec3a701af1c0`
++- **Ending Commit SHA:** Recorded upon final commit.
++- **Production Status:** No push to `origin`, no merge to `main`/`ver`, no production database migrations applied.
++
+
+diff --git a/PHASE_1_1_2_3_8_ROLLBACK_TEST_REPORT.md b/PHASE_1_1_2_3_8_ROLLBACK_TEST_REPORT.md
+new file mode 100644
+--- /dev/null
++++ b/PHASE_1_1_2_3_8_ROLLBACK_TEST_REPORT.md
+@@ -0,0 +1,73 @@
++# PHASE 1.1.2.3.8: ROLLBACK TEST REPORT
++## Subtransaction Savepoint Exception Verification Across All 12 Metrics
++
++---
++
++### 1. Verification Strategy & Objectives
++
++In Phase 1.1.2.3.8, rollback verification demonstrates two distinct and complementary failure paths:
++1. **`TEST-EX-01A` — Upfront Preflight Conflict Rejection:** Confirms that when an attempt or submission conflict is detected prior to entering the mutation block, execution exits early with zero writes and zero side effects.
++2. **`TEST-EX-01B` — Genuine Subtransaction Savepoint Rollback:** Confirms that if writes 1 through 5 succeed inside the subtransaction block and write 6 trips a unique violation, PostgreSQL's subtransaction savepoint reverts all writes back to the pre-transaction state across all 12 reported database metrics.
++
++---
++
++### 2. Detailed Execution Lifecycle of `TEST-EX-01B`
++
++```
++[Start submit_classroom_score]
++       |
++       v
++[Level 1-7 Lock Acquisition & Authorization Checks] ---> PASS
++       |
++       v
++[Enter PL/pgSQL Subtransaction Block: BEGIN ... EXCEPTION]
++       |
++       +---> [Write 1] INSERT INTO xp_award_ledger           (SUCCEEDS)
++       +---> [Write 2] UPDATE student_activity_attempts       (SUCCEEDS)
++       +---> [Write 3] UPDATE profiles (points + 100)         (SUCCEEDS)
++       +---> [Write 4] INSERT INTO learning_activity          (SUCCEEDS)
++       +---> [Write 5] UPDATE classroom_sessions (progress)   (SUCCEEDS)
++       +---> [Write 6] INSERT INTO classroom_score_submissions
++                            |
++                            X ---> UNIQUE CONSTRAINT VIOLATION!
++       |
++       v
++[EXCEPTION WHEN unique_violation THEN]
++       |
++       v
++[PostgreSQL Subtransaction Savepoint Automatically Reverts Writes 1–5]
++       |
++       v
++[Return Sanitized JSON: {"success": false, "error": "XP ledger or submission conflict..."}]
++```
++
++---
++
++### 3. Empirical Verification Across All 12 Database Metrics
++
++In `scripts/db-security-tests.mjs`, all 12 metrics were measured immediately prior to invoking `submit_classroom_score()` and re-queried immediately following the exception return:
++
++| # | Verified Metric | Target Table & Column | Pre-Call Value | Post-Exception Value | Status |
++| :-: | :--- | :--- | :---: | :---: | :---: |
++| **1** | Attempt Submission Rows | `classroom_score_submissions` (attempt count) | `0` | `0` | **100% UNCHANGED** |
++| **2** | Team Score | `teams.score` | `100` | `100` | **100% UNCHANGED** |
++| **3** | Team Completed Challenges | `teams.completed_challenges` | `2` | `2` | **100% UNCHANGED** |
++| **4** | Team Accuracy | `teams.accuracy` | `100%` | `100%` | **100% UNCHANGED** |
++| **5** | Participant Individual Score | `session_participants.individual_score` | `100` | `100` | **100% UNCHANGED** |
++| **6** | Participant Answers Submitted | `session_participants.answers_submitted` | `2` | `2` | **100% UNCHANGED** |
++| **7** | Participant Accuracy Percentage | `session_participants.accuracy_pct` | `100%` | `100%` | **100% UNCHANGED** |
++| **8** | Session Challenge Progress | `classroom_sessions.challenge_goal_progress` | `5` | `5` | **100% UNCHANGED** |
++| **9** | Attempt Status | `student_activity_attempts.status` | `'issued'` | `'issued'` | **100% REVERTED** |
++| **10** | Student Profile Points | `profiles.points` | `100` | `100` | **100% REVERTED** |
++| **11** | XP Award Ledger Entries | `xp_award_ledger` (attempt count) | `0` | `0` | **100% REVERTED** |
++| **12** | Learning Activity Rows | `learning_activity` (activity count) | `0` | `0` | **100% REVERTED** |
++
++---
++
++### 4. Conclusion
++
++The test conclusively proves:
++- All writes inside the mutation block are atomic.
++- Partial writes never leak into persistent storage.
++- Client receives a structured, sanitized failure response without exposing internal exception traces.
++

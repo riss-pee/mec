@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { readConsentedStorage, writeConsentedStorage } from '../../../utils/consentManager';
 
 export type Language = 'en' | 'mizo';
 
@@ -330,13 +331,13 @@ const LanguageContext = createContext<LanguageContextType>({
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    const saved = readConsentedStorage(STORAGE_KEY, 'functional');
     return saved === 'mizo' ? 'mizo' : 'en';
   });
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
-    localStorage.setItem(STORAGE_KEY, lang);
+    writeConsentedStorage(STORAGE_KEY, lang, 'functional');
   };
 
   const toggleLanguage = () => {

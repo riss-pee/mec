@@ -12,11 +12,15 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+.playwright-mcp/
 
 # Environment files
 .env
 .env.*
 !.env.example
+
+# Supabase CLI local temp files
+supabase/.temp/
 
 # Editor & OS files
 .vscode/
