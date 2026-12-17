@@ -9,7 +9,6 @@ import {
   ChevronDown, 
   Sparkles, 
   User, 
-  Settings, 
   ShieldCheck, 
   LogOut, 
   Menu, 
@@ -37,7 +36,7 @@ export const StudentNavigation: React.FC<StudentNavigationProps> = ({
   onOpenStoragePreferences,
 }) => {
   const { user, signOut, setIsProfileModalOpen } = useAuth();
-  const { lang, setLang } = useTranslation();
+  const { lang, setLang, t } = useTranslation();
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -87,7 +86,7 @@ export const StudentNavigation: React.FC<StudentNavigationProps> = ({
             }`}
           >
             <Home className="w-3.5 h-3.5" />
-            <span>Home</span>
+            <span>{t.dashNav.home}</span>
           </button>
 
           <button
@@ -99,7 +98,7 @@ export const StudentNavigation: React.FC<StudentNavigationProps> = ({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>My Learning</span>
+            <span>{t.dashNav.myLearning}</span>
           </button>
 
           <button
@@ -111,7 +110,7 @@ export const StudentNavigation: React.FC<StudentNavigationProps> = ({
             }`}
           >
             <School className="w-3.5 h-3.5 text-emerald-700" />
-            <span>My Classroom</span>
+            <span>{t.dashNav.myClassroom}</span>
           </button>
 
           <button

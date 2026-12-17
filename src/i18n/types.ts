@@ -142,4 +142,34 @@ export interface Translations {
     cookieLink: string;
     dataRightsLink: string;
   };
+  dashNav: {
+    home: string;
+    myLearning: string;
+    myClassroom: string;
+    achievements: string;
+    myClassrooms: string;
+    myStudents: string;
+    assignments: string;
+    signOut: string;
+  };
+  arena: {
+    badge: string;
+    heroTitle: string;
+    heroSubtitle: string;
+    enterSession: string;
+    joinBtn: string;
+    backToHub: string;
+    teacherPanel: string;
+  };
+  attemptHud: {
+    label: string;
+    attemptPrefix: string;
+    of: string;
+    remaining: string;
+    expired: string;
+    readyPrompt: string;
+    startBtn: string;
+    classroomMode: string;
+    soloMode: string;
+  };
 }

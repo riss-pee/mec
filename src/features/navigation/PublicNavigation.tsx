@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChevronDown, User, Menu, X, BookOpen } from 'lucide-react';
+import { ChevronDown, User, Menu, X } from 'lucide-react';
 import { useTranslation } from '../../i18n';
 import { LegalViewId } from '../../types/legal';
 import { toast } from 'sonner';

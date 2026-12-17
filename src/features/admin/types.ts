@@ -21,6 +21,9 @@ export interface PlatformOverviewStats {
   registeredClassrooms: number;
   activeClassroomSessions: number;
   totalCompletedChallenges: number;
+  dailyActiveUsers: number;
+  weeklyActiveUsers: number;
+  avgAccuracyPct: number | null;
   topModules: Array<{
     id: string;
     title: string;
@@ -32,6 +35,30 @@ export interface PlatformOverviewStats {
     challenges: number;
     activeUsers: number;
   }>;
+  moduleAccuracy: Array<{
+    moduleId: string;
+    title: string;
+    accuracyPct: number | null;
+    attempts: number;
+  }>;
+}
+
+export interface XpLedgerMismatch {
+  studentId: string;
+  displayName: string;
+  profilePoints: number;
+  ledgerPoints: number;
+  discrepancy: number;
+}
+
+export interface XpLedgerHealth {
+  checkedAt: string;
+  totalStudents: number;
+  totalProfilePoints: number;
+  totalLedgerPoints: number;
+  mismatchedCount: number;
+  inSync: boolean;
+  mismatches: XpLedgerMismatch[];
 }
 
 export type UserAccountStatus = 'active' | 'suspended';

@@ -12,6 +12,7 @@
     "test:security:db": "node scripts/db-security-tests.mjs",
     "test:security:edge": "node scripts/edge-function-tests.mjs",
     "test:dashboard": "node scripts/dashboard-verification-tests.mjs",
+    "test:unit": "vitest run",
     "test:concurrency:pg": "node scripts/postgres-concurrency-tests.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
@@ -44,6 +45,7 @@
     "globals": "^17.15.0",
     "pg": "^8.23.1",
     "typescript": "~5.8.2",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
   }
 }

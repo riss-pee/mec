@@ -3488,6 +3488,110 @@ async function createMigrationTestDb(upToFile = null) {
     assert(promotedRole.role === 'teacher' && promotedRole.status === 'active', 'Bound applicant must become active teacher');
   });
 
+  // Phase 1.1.2.3.16 Teacher Roster Controls & Admin XP Health Panel
+  await runTest('TEST-P16-01', 'P16-01: Teacher classroom creation, session problem assignment & participant removal enforce host/role ACLs and exclude answer keys', async () => {
+    // 1. Student cannot create classrooms
+    const sessTokA = await issueBoundSession('student.a', '123456', IDS.studentA);
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`SELECT public.teacher_create_classroom('Unauthorized Class', 'Class 6', 'Test School');`), sessTokA),
+      /Unauthorized/i,
+      'Student must be blocked from teacher_create_classroom'
+    );
+
+    // 2. Active teacher creates a classroom
+    const clsRes = (await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.teacher_create_classroom('Class 7-Z', 'Class 7', 'Zirna High') AS res;`)
+    )).rows[0].res;
+    assert(clsRes.success === true && clsRes.classroom?.name === 'Class 7-Z', 'Teacher must be able to create own classroom');
+
+    // 3. Create live session hosted by teacherActive & join studentA
+    const sessId = crypto.randomUUID();
+    await db.exec(`
+      INSERT INTO public.classroom_sessions (id, classroom_id, host_id, code, title, module_id, module_name, status)
+      VALUES ('${sessId}', '${clsRes.classroom.id}', '${IDS.teacherActive}', 'P16TEST', 'P16 Session', 'fraction-zirna', 'Fraction Lab', 'lobby');
+      INSERT INTO public.teams (session_id, team_id, name, color) VALUES ('${sessId}', 'alpha', 'Team Alpha', '#F87171');
+      INSERT INTO public.session_participants (id, session_id, user_id, display_name, team_id)
+      VALUES ('eeeeeeee-0016-4000-8000-000000000001', '${sessId}', '${IDS.studentA}', 'Student A', 'alpha');
+    `);
+
+    // 4. teacher_get_session_problems excludes expected_answer & rejects non-host teachers
+    const probsRes = (await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.teacher_get_session_problems('${sessId}') AS res;`)
+    )).rows[0].res;
+    const serialized = JSON.stringify(probsRes);
+    assert(probsRes.success === true && Array.isArray(probsRes.problems) && probsRes.problems.length > 0, 'Host must receive eligible session problems');
+    assert(!serialized.includes('expected_answer') && !serialized.includes('"4:1"'), 'Session problem query must never disclose answer keys');
+
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherUnrelated, () =>
+        db.query(`SELECT public.teacher_get_session_problems('${sessId}');`)),
+      /Unauthorized/i,
+      'Non-host teacher must be blocked from teacher_get_session_problems'
+    );
+
+    // 5. Assign & unassign classroom problem; block solo-only problem
+    const assignRes = (await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.teacher_set_session_problem_assignment('${sessId}', 'fraction-team-1', true, 2) AS res;`)
+    )).rows[0].res;
+    assert(assignRes.success === true && assignRes.isAssigned === true && assignRes.maxAttempts === 2, 'Host must assign classroom problem');
+
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherActive, () =>
+        db.query(`SELECT public.teacher_set_session_problem_assignment('${sessId}', 'fraction-solo-1', true, 2);`)),
+      /not eligible/i,
+      'Solo-only problem cannot be assigned to a classroom session'
+    );
+
+    await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.teacher_set_session_problem_assignment('${sessId}', 'fraction-team-1', false);`)
+    );
+    const assignedCnt = (await db.query(`SELECT COUNT(*)::int AS c FROM public.classroom_session_problems WHERE session_id = '${sessId}' AND problem_id = 'fraction-team-1';`)).rows[0].c;
+    assert(assignedCnt === 0, 'Unassigning must remove classroom_session_problems row');
+
+    // 6. Remove participant requires host/admin
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherUnrelated, () =>
+        db.query(`SELECT public.teacher_remove_session_participant('${sessId}', 'eeeeeeee-0016-4000-8000-000000000001');`)),
+      /Unauthorized/i,
+      'Non-host teacher must be blocked from removing participants'
+    );
+    const remRes = (await asRole(db, 'authenticated', IDS.teacherActive, () =>
+      db.query(`SELECT public.teacher_remove_session_participant('${sessId}', 'eeeeeeee-0016-4000-8000-000000000001') AS res;`)
+    )).rows[0].res;
+    assert(remRes === true, 'Host must be able to remove session participant');
+  });
+
+  await runTest('TEST-P16-02', 'P16-02: Admin XP ledger health & reconciliation wrapper enforce admin ACLs and keep run_xp_reconciliation service_role-only', async () => {
+    const sessTokA = await issueBoundSession('student.a', '123456', IDS.studentA);
+
+    // 1. Direct run_xp_reconciliation remains revoked from authenticated; admin wrapper denies non-admins
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`SELECT public.admin_get_xp_ledger_health();`), sessTokA),
+      /Access Denied/i,
+      'Student must be denied admin_get_xp_ledger_health'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherActive, () =>
+        db.query(`SELECT public.admin_run_xp_reconciliation();`)),
+      /Access Denied/i,
+      'Teacher must be denied admin_run_xp_reconciliation'
+    );
+
+    // 2. Introduce an artificial mismatch for studentB, detect via health check, then reconcile via admin wrapper
+    await db.exec(`UPDATE public.profiles SET points = points + 25 WHERE id = '${IDS.studentB}';`);
+    const healthBefore = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_get_xp_ledger_health() AS res;`)
+    )).rows[0].res;
+    assert(healthBefore.inSync === false && healthBefore.mismatchedCount >= 1, 'Health check must detect XP discrepancy');
+
+    const reconRes = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_run_xp_reconciliation() AS res;`)
+    )).rows[0].res;
+    assert(reconRes.success === true && reconRes.health?.inSync === true && reconRes.health?.mismatchedCount === 0, 'Admin reconciliation must restore 100% ledger parity');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
   await db.close();
   if (failed > 0) process.exit(1);

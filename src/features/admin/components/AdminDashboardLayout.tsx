@@ -36,6 +36,7 @@ import {
   AdminPrivacyRequest,
   AdminAuditLog,
   PlatformSettings,
+  XpLedgerHealth,
 } from '../types';
 import * as adminService from '../services/adminService';
 import { OverviewTab } from './tabs/OverviewTab';
@@ -73,6 +74,8 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [teacherApps, setTeacherApps] = useState<TeacherApplication[]>([]);
+  const [xpHealth, setXpHealth] = useState<XpLedgerHealth | null>(null);
+  const [isReconcilingXp, setIsReconcilingXp] = useState(false);
 
   // Load all admin data
   const loadPlatformData = async () => {
@@ -88,6 +91,7 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
         aud,
         sett,
         apps,
+        health,
       ] = await Promise.all([
         adminService.getPlatformOverviewStats(),
         adminService.getUsers(),
@@ -99,6 +103,7 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
         adminService.getAuditLogs(),
         adminService.getPlatformSettings(),
         getTeacherApplications(),
+        adminService.getXpLedgerHealth().catch(() => null),
       ]);
 
       setStats(s);
@@ -111,10 +116,38 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
       setAuditLogs(aud);
       setSettings(sett);
       setTeacherApps(apps);
+      setXpHealth(health);
     } catch {
       toast.error('Failed to load platform data.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleRefreshXpHealth = async () => {
+    setIsReconcilingXp(true);
+    try {
+      const health = await adminService.getXpLedgerHealth();
+      setXpHealth(health);
+      toast.success(health.inSync ? 'XP ledger parity verified: 100% in sync.' : `Detected ${health.mismatchedCount} XP discrepancy row(s).`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to verify XP ledger parity.');
+    } finally {
+      setIsReconcilingXp(false);
+    }
+  };
+
+  const handleRunXpReconciliation = async () => {
+    setIsReconcilingXp(true);
+    try {
+      const result = await adminService.runAdminXpReconciliation();
+      setXpHealth(result.health);
+      await loadPlatformData();
+      toast.success('XP ledger reconciliation completed.');
+    } catch (err: any) {
+      toast.error(err?.message || 'XP reconciliation failed.');
+    } finally {
+      setIsReconcilingXp(false);
     }
   };
 
@@ -346,6 +379,10 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
                 <OverviewTab
                   stats={stats}
                   auditLogs={auditLogs}
+                  xpHealth={xpHealth}
+                  isReconcilingXp={isReconcilingXp}
+                  onRefreshXpHealth={handleRefreshXpHealth}
+                  onRunXpReconciliation={handleRunXpReconciliation}
                   onNavigateTab={(t) => setActiveTab(t)}
                 />
               )}

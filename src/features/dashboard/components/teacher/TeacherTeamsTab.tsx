@@ -3,16 +3,9 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   Users,
   Plus,
-  Trophy,
   Trash2,
-  ArrowRightLeft,
   UserMinus,
-  Sparkles,
   X,
-  Check,
-  Award,
-  Layers,
-  ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../../../auth/AuthContext';
 import { ClassroomTeam, UserProfile } from '../../../auth/types';

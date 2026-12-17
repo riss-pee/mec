@@ -1,23 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
 import { 
-  Users, 
-  School, 
   Play, 
   Plus, 
   Copy, 
   Check, 
-  Flame, 
-  Award, 
   BarChart3, 
   Trophy, 
-  Clock, 
-  Sparkles, 
-  Settings, 
-  ArrowRight,
-  ShieldCheck,
-  AlertCircle,
-  FileDown
+  FileDown,
+  SlidersHorizontal,
+  UserMinus,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { 
@@ -25,6 +16,12 @@ import {
   getMyActiveSessions,
   createLiveSession, 
   updateSessionStatus, 
+  getSessionProblemsForTeacher,
+  setSessionProblemAssignment,
+  removeSessionParticipant,
+  teacherAssignParticipantTeam,
+  createTeacherClassroom,
+  SessionProblemItem,
   subscribeToClassroomEvents,
   isDevFallback,
 } from '../../classroom/services/classroomService';
@@ -34,7 +31,7 @@ import {
   ClassroomOption,
 } from '../../auth/services/authService';
 import { UserProfile } from '../../auth/types';
-import { ClassroomSession, SessionGameMode, SessionDifficulty } from '../../classroom/types';
+import { ClassroomSession, SessionGameMode, SessionDifficulty, TeamId } from '../../classroom/types';
 import { MODULES_REGISTRY } from '../../../data/modulesRegistry';
 import { TeacherStudentsTab } from './teacher/TeacherStudentsTab';
 import { TeacherTeamsTab } from './teacher/TeacherTeamsTab';
@@ -56,6 +53,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [session, setSession] = useState<ClassroomSession | null>(getActiveSession());
   const [classrooms, setClassrooms] = useState<ClassroomOption[]>([]);
   const [rosterStudents, setRosterStudents] = useState<UserProfile[]>([]);
+  const [sessionProblems, setSessionProblems] = useState<SessionProblemItem[]>([]);
+  const [isUpdatingAssignment, setIsUpdatingAssignment] = useState<string | null>(null);
+  const [newClassName, setNewClassName] = useState('');
+  const [newClassGrade, setNewClassGrade] = useState('Class 6');
+  const [isCreatingClass, setIsCreatingClass] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   // New Session Form State
@@ -87,6 +89,80 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
     return unsubscribe;
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!session?.id || session.status === 'completed') {
+      setSessionProblems([]);
+      return;
+    }
+    let active = true;
+    getSessionProblemsForTeacher(session.id)
+      .then((list) => {
+        if (active) setSessionProblems(list);
+      })
+      .catch(() => {
+        if (active) setSessionProblems([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session?.id, session?.status]);
+
+  const handleToggleProblemAssignment = async (prob: SessionProblemItem) => {
+    if (!session) return;
+    setIsUpdatingAssignment(prob.problemId);
+    try {
+      await setSessionProblemAssignment(session.id, prob.problemId, !prob.isAssigned, prob.maxAttempts);
+      const updated = await getSessionProblemsForTeacher(session.id);
+      setSessionProblems(updated);
+      toast.success(prob.isAssigned ? `Unassigned "${prob.title}"` : `Assigned "${prob.title}" to session`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to update session problem assignment.');
+    } finally {
+      setIsUpdatingAssignment(null);
+    }
+  };
+
+  const handleRemoveParticipant = async (participantId: string, name: string) => {
+    if (!session) return;
+    try {
+      const updated = await removeSessionParticipant(session.id, participantId);
+      setSession(updated);
+      toast.info(`Removed ${name} from active session.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to remove participant.');
+    }
+  };
+
+  const handleQuickReassignParticipant = async (participantId: string, teamId: TeamId) => {
+    if (!session) return;
+    try {
+      const updated = await teacherAssignParticipantTeam(session.id, participantId, teamId);
+      setSession(updated);
+      toast.success('Updated team assignment.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to reassign participant.');
+    }
+  };
+
+  const handleCreateClassroom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClassName.trim()) {
+      toast.error('Please enter a classroom name.');
+      return;
+    }
+    setIsCreatingClass(true);
+    try {
+      const created = await createTeacherClassroom(newClassName, newClassGrade, user?.schoolName);
+      setClassrooms((prev) => [...prev, { id: created.id, name: created.name, grade: created.grade, schoolName: created.schoolName }]);
+      setNewClassName('');
+      toast.success(`Classroom "${created.name}" created!`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to create classroom.');
+    } finally {
+      setIsCreatingClass(false);
+    }
+  };
 
   const handleCopyCode = () => {
     if (session?.code) {
@@ -345,28 +421,95 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 font-mono text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs">
                     {session.participants.map((p) => {
                       const team = session.teams[p.teamId];
                       return (
                         <div
                           key={p.id}
-                          className="p-3 bg-white border-2 border-black rounded-lg brutal-shadow-xs flex items-center gap-2.5"
+                          className="p-3 bg-white border-2 border-black rounded-lg brutal-shadow-xs space-y-2"
                         >
-                          <span className="text-xl">{p.avatar}</span>
-                          <div className="min-w-0">
-                            <div className="font-bold text-black truncate text-xs">{p.displayName}</div>
-                            <div 
-                              className="text-[10px] font-black truncate"
-                              style={{ color: team?.color || '#000' }}
-                            >
-                              {team?.name || p.teamId}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-xl">{p.avatar}</span>
+                              <div className="min-w-0">
+                                <div className="font-bold text-black truncate text-xs flex items-center gap-1">
+                                  <span className={`w-2 h-2 rounded-full ${p.isReady ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                                  <span className="truncate">{p.displayName}</span>
+                                </div>
+                                <div
+                                  className="text-[10px] font-black truncate"
+                                  style={{ color: team?.color || '#000' }}
+                                >
+                                  {team?.name || p.teamId} • {p.individualScore} pts
+                                </div>
+                              </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveParticipant(p.id, p.displayName)}
+                              className="p-1 rounded border border-black/20 hover:bg-rose-100 text-rose-700 cursor-pointer shrink-0"
+                              title="Remove from session"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                            </button>
                           </div>
+
+                          <select
+                            value={p.teamId}
+                            onChange={(e) => handleQuickReassignParticipant(p.id, e.target.value as TeamId)}
+                            className="w-full px-2 py-1 bg-[#FFFDF5] border border-black rounded text-[10px] font-bold cursor-pointer"
+                          >
+                            {(Object.keys(session.teams) as TeamId[]).map((tid) => (
+                              <option key={tid} value={tid}>
+                                {session.teams[tid].name}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       );
                     })}
                   </div>
+
+                  {/* Assigned Problems & Activities Control */}
+                  {session.status !== 'completed' && sessionProblems.length > 0 && (
+                    <div className="mt-6 pt-5 border-t-2 border-black/10 space-y-3 font-mono text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-800 uppercase flex items-center gap-1.5">
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>Session Problem Assignments ({sessionProblems.filter((p) => p.isAssigned).length}/{sessionProblems.length} Active)</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500">Server-enforced attempt limits</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {sessionProblems.map((prob) => (
+                          <div
+                            key={prob.problemId}
+                            className={`p-3 rounded-lg border-2 border-black flex items-center justify-between gap-3 ${
+                              prob.isAssigned ? 'bg-[#E6FCF5]' : 'bg-white'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-black truncate">{prob.title}</div>
+                              <div className="text-[10px] text-slate-600">
+                                {prob.moduleId} • {prob.points} pts • max {prob.maxAttempts} attempt(s)
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isUpdatingAssignment === prob.problemId}
+                              onClick={() => handleToggleProblemAssignment(prob)}
+                              className={`px-3 py-1 rounded border border-black font-black text-[10px] cursor-pointer shrink-0 disabled:opacity-50 ${
+                                prob.isAssigned ? 'bg-[#06D6A0] text-black' : 'bg-[#FFFDF5] text-slate-700 hover:bg-[#FFD166]'
+                              }`}
+                            >
+                              {isUpdatingAssignment === prob.problemId ? '...' : prob.isAssigned ? 'Assigned ✓' : 'Assign'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Teacher Action Controls */}
                   <div className="mt-8 pt-6 border-t-2 border-black/10 flex flex-wrap items-center justify-between gap-4">
@@ -555,6 +698,46 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             ============================================================ */}
         {activeTab === 'classrooms' && (
           <div className="space-y-6">
+            <form
+              onSubmit={handleCreateClassroom}
+              className="bg-[#FFFDF5] border-3 border-black brutal-shadow rounded-2xl p-5 flex flex-col sm:flex-row items-stretch sm:items-end gap-3 font-mono text-xs"
+            >
+              <div className="flex-1">
+                <label className="block font-bold text-slate-700 mb-1 uppercase text-[10px]">
+                  Create New Classroom Roster
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newClassName}
+                  onChange={(e) => setNewClassName(e.target.value)}
+                  placeholder="e.g. Class 7-B Algebra & Optics"
+                  className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg"
+                />
+              </div>
+              <div className="sm:w-40">
+                <label className="block font-bold text-slate-700 mb-1 uppercase text-[10px]">
+                  Grade Level
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newClassGrade}
+                  onChange={(e) => setNewClassGrade(e.target.value)}
+                  placeholder="Class 7"
+                  className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isCreatingClass}
+                className="retro-btn px-4 py-2 bg-[#FFD166] hover:bg-[#ffc947] text-black border-2 border-black rounded-lg font-black shadow-[2px_2px_0px_#000] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isCreatingClass ? 'Creating...' : 'Create Classroom'}</span>
+              </button>
+            </form>
+
             {classrooms.length === 0 ? (
               <div className="bg-white border-3 border-black brutal-shadow rounded-2xl p-8 text-center font-mono text-xs text-slate-600">
                 No classrooms assigned to your educator account yet. Contact an administrator or create a live session directly from the Sessions tab.

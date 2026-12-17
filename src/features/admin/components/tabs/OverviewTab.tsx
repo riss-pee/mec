@@ -8,20 +8,34 @@ import {
   Trophy,
   Activity,
   ArrowUpRight,
-  TrendingUp,
   CheckCircle2,
   Clock,
   Sparkles,
+  RefreshCw,
+  AlertTriangle,
+  Database,
 } from 'lucide-react';
-import { PlatformOverviewStats, AdminDashboardTab, AdminAuditLog } from '../../types';
+import { PlatformOverviewStats, AdminDashboardTab, AdminAuditLog, XpLedgerHealth } from '../../types';
 
 interface OverviewTabProps {
   stats: PlatformOverviewStats;
   auditLogs: AdminAuditLog[];
+  xpHealth: XpLedgerHealth | null;
+  isReconcilingXp: boolean;
+  onRefreshXpHealth: () => Promise<void>;
+  onRunXpReconciliation: () => Promise<void>;
   onNavigateTab: (tab: AdminDashboardTab) => void;
 }
 
-export const OverviewTab: React.FC<OverviewTabProps> = ({ stats, auditLogs, onNavigateTab }) => {
+export const OverviewTab: React.FC<OverviewTabProps> = ({
+  stats,
+  auditLogs,
+  xpHealth,
+  isReconcilingXp,
+  onRefreshXpHealth,
+  onRunXpReconciliation,
+  onNavigateTab,
+}) => {
   const maxWeeklyChallenges = Math.max(...stats.weeklyActivity.map((w) => w.challenges), 350);
 
   return (
@@ -72,9 +86,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ stats, auditLogs, onNa
           </div>
           <div>
             <div className="text-2xl font-black text-white">{stats.totalStudents}</div>
-            <div className="text-[10px] text-[#06D6A0] font-bold flex items-center gap-1 mt-1">
-              <TrendingUp className="w-3 h-3" />
-              <span>+18% this month</span>
+            <div className="text-[10px] text-[#06D6A0] font-bold mt-1">
+              {stats.weeklyActiveUsers} active (7d)
             </div>
           </div>
         </div>
@@ -87,7 +100,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ stats, auditLogs, onNa
           </div>
           <div>
             <div className="text-2xl font-black text-white">{stats.totalTeachers}</div>
-            <div className="text-[10px] text-slate-400 font-bold mt-1">across 4 districts</div>
+            <div className="text-[10px] text-slate-400 font-bold mt-1">Verified educators</div>
           </div>
         </div>
 
@@ -123,7 +136,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ stats, auditLogs, onNa
           </div>
           <div>
             <div className="text-2xl font-black text-white">{stats.totalCompletedChallenges.toLocaleString()}</div>
-            <div className="text-[10px] text-slate-400 font-bold mt-1">92.4% avg accuracy</div>
+            <div className="text-[10px] text-slate-400 font-bold mt-1">
+              {stats.avgAccuracyPct !== null ? `${stats.avgAccuracyPct}% 7d accuracy` : 'No 7d attempts'}
+            </div>
           </div>
         </div>
 
@@ -233,6 +248,93 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ stats, auditLogs, onNa
             </button>
           </div>
         </div>
+      </div>
+
+      {/* XP Ledger Reconciliation & Parity Health Panel */}
+      <div className="p-5 sm:p-6 bg-[#161D2B] border-2 border-black rounded-2xl shadow-[4px_4px_0px_#000] font-mono">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800 mb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#FFD166]" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-white">
+                XP Ledger Parity &amp; Reconciliation Health
+              </h2>
+              {xpHealth && (
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                    xpHealth.inSync
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                  }`}
+                >
+                  {xpHealth.inSync ? 'IN SYNC' : `${xpHealth.mismatchedCount} MISMATCH(ES)`}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Verifies invariant <code>profiles.points = SUM(xp_award_ledger.xp_awarded)</code> across student accounts.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onRefreshXpHealth}
+              disabled={isReconcilingXp}
+              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg border border-slate-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Verify Parity</span>
+            </button>
+            <button
+              onClick={onRunXpReconciliation}
+              disabled={isReconcilingXp}
+              className="px-3.5 py-2 bg-[#FFD166] hover:bg-[#ffc947] text-black text-xs font-bold rounded-lg border-2 border-black shadow-[2px_2px_0px_#000] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {xpHealth?.inSync ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+              <span>{isReconcilingXp ? 'Reconciling...' : 'Run XP Reconciliation'}</span>
+            </button>
+          </div>
+        </div>
+
+        {xpHealth ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 bg-[#0E131F] rounded-xl border border-slate-800">
+                <span className="text-[10px] text-slate-500 uppercase block">Checked Students</span>
+                <strong className="text-white text-base">{xpHealth.totalStudents}</strong>
+              </div>
+              <div className="p-3 bg-[#0E131F] rounded-xl border border-slate-800">
+                <span className="text-[10px] text-slate-500 uppercase block">Profile Points Sum</span>
+                <strong className="text-[#FFD166] text-base">{xpHealth.totalProfilePoints.toLocaleString()}</strong>
+              </div>
+              <div className="p-3 bg-[#0E131F] rounded-xl border border-slate-800">
+                <span className="text-[10px] text-slate-500 uppercase block">Authoritative Ledger Sum</span>
+                <strong className="text-[#06D6A0] text-base">{xpHealth.totalLedgerPoints.toLocaleString()}</strong>
+              </div>
+              <div className="p-3 bg-[#0E131F] rounded-xl border border-slate-800">
+                <span className="text-[10px] text-slate-500 uppercase block">Mismatched Accounts</span>
+                <strong className={`text-base ${xpHealth.mismatchedCount === 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {xpHealth.mismatchedCount}
+                </strong>
+              </div>
+            </div>
+
+            {xpHealth.mismatches.length > 0 && (
+              <div className="p-3 bg-rose-950/30 border border-rose-500/30 rounded-xl text-[11px] space-y-1">
+                {xpHealth.mismatches.map((m) => (
+                  <div key={m.studentId} className="flex justify-between text-rose-200">
+                    <span>{m.displayName}</span>
+                    <span>
+                      Profile: {m.profilePoints} vs Ledger: {m.ledgerPoints} (diff {m.discrepancy})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-400">XP parity metrics unavailable.</div>
+        )}
       </div>
 
       {/* Bottom Section: Recent Administrative Audit Feed */}

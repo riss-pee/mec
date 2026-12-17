@@ -36,6 +36,7 @@ jobs:
       - run: npm run test:security:db
       - run: npm run test:security:edge
       - run: npm run test:dashboard
+      - run: npm run test:unit
 
   postgres-16-replay-and-concurrency:
     name: PostgreSQL 16 Clean Migration Replay & Concurrency Suite

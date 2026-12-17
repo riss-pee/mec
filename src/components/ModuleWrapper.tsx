@@ -8,13 +8,14 @@ import {
   Maximize2, 
   Minimize2,
   Layers,
-  Sparkles,
   Users
 } from 'lucide-react';
 import { MODULES_REGISTRY, ModuleInfo } from '../data/modulesRegistry';
 import { LegalViewId } from '../types/legal';
 import { SiteFooter } from './common/SiteFooter';
 import { TeamScoreStrip } from '../features/multiplayer/components/TeamScoreStrip';
+import { AttemptStatusHud } from '../features/multiplayer/components/AttemptStatusHud';
+import { useTranslation } from '../i18n';
 import { FractionTeamChallenge } from '../features/multiplayer/modules/FractionTeamChallenge';
 import { CollaborativeGridChallenge } from '../features/multiplayer/modules/CollaborativeGridChallenge';
 import { TeamSymmetryChallenge } from '../features/multiplayer/modules/TeamSymmetryChallenge';
@@ -45,6 +46,7 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isTeamMode, setIsTeamMode] = useState(true); // Default to team mode active for classroom discovery
+  const { lang, setLang, t } = useTranslation();
 
   const toggleSound = () => {
     setIsMuted(!isMuted);
@@ -69,48 +71,64 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
         return {
           title: 'Classroom Pizza Relay',
           target: 'Divide 1 whole pizza equally among 4 students (1/4 each)',
+          classroomActivityId: 'fraction-team-1',
+          soloActivityId: 'fraction-solo-1',
           component: <FractionTeamChallenge />,
         };
       case 'fraction-grid':
         return {
           title: 'Collaborative Grid Shading',
           target: 'Shade exactly 75% (15/20 cells) on the shared grid',
+          classroomActivityId: 'grid-collab-1',
+          soloActivityId: undefined,
           component: <CollaborativeGridChallenge />,
         };
       case 'symmetry-match':
         return {
           title: 'Team Symmetry Reflection',
           target: 'Reflect partner pattern across central vertical mirror axis',
+          classroomActivityId: 'symmetry-team-1',
+          soloActivityId: 'symmetry-solo-1',
           component: <TeamSymmetryChallenge />,
         };
       case 'abacus-math':
         return {
           title: 'Soroban Arithmetic Relay',
           target: 'Solve 348 + 275 step-by-step on beads (Sum = 623)',
+          classroomActivityId: 'abacus-relay-1',
+          soloActivityId: 'abacus-solo-1',
           component: <AbacusRelayChallenge />,
         };
       case 'coordinate-defense':
         return {
           title: 'Quadrant II Artillery Mission',
           target: 'Lock and discharge defense vector at (-4, +6)',
+          classroomActivityId: 'coord-def-1',
+          soloActivityId: undefined,
           component: <CoordinateDefenseChallenge />,
         };
       case 'optics-lab':
         return {
           title: 'Scientific Optics Prediction',
           target: 'Predict real inverted image distance v for 2f object distance',
+          classroomActivityId: 'optics-pred-1',
+          soloActivityId: 'optics-solo-1',
           component: <OpticsPredictionChallenge />,
         };
       case 'number-line-cruiser':
         return {
           title: 'Signed Integer Team Race',
           target: 'Navigate cruiser vehicle: -3 + 8 - 4 = +1 milestone',
+          classroomActivityId: 'numline-race-1',
+          soloActivityId: undefined,
           component: <NumberLineRaceChallenge />,
         };
       default:
         return {
           title: 'Classroom STEM Mission',
           target: 'Complete module challenge with team members',
+          classroomActivityId: 'fraction-team-1',
+          soloActivityId: undefined,
           component: null,
         };
     }
@@ -206,8 +224,37 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
           </div>
         </div>
 
-        {/* Right actions: Audio, Fullscreen & Mode Toggle */}
+        {/* Right actions: Language, Audio, Fullscreen & Mode Toggle */}
         <div className="flex items-center gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Language Selection"
+            className="hidden sm:flex items-center bg-white border-2 border-black rounded-md p-0.5 text-[10px] font-mono font-bold shadow-[1px_1px_0px_#000]"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={lang === 'EN'}
+              onClick={() => setLang('EN')}
+              className={`px-2 py-0.5 rounded-xs cursor-pointer ${
+                lang === 'EN' ? 'bg-black text-white' : 'text-slate-600 hover:text-black'
+              }`}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={lang === 'MIZO'}
+              onClick={() => setLang('MIZO')}
+              className={`px-2 py-0.5 rounded-xs cursor-pointer ${
+                lang === 'MIZO' ? 'bg-black text-[#FFD166]' : 'text-slate-600 hover:text-black'
+              }`}
+            >
+              MIZO
+            </button>
+          </div>
+
           <button
             onClick={() => setIsTeamMode(!isTeamMode)}
             className={`retro-btn px-2.5 py-1.5 rounded-md border-2 border-black font-mono font-bold text-xs shadow-[2px_2px_0px_#000] flex items-center gap-1.5 cursor-pointer ${
@@ -215,7 +262,7 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{isTeamMode ? 'Classroom Mode' : 'Solo Mode'}</span>
+            <span className="hidden sm:inline">{isTeamMode ? t.attemptHud.classroomMode : t.attemptHud.soloMode}</span>
           </button>
 
           <button
@@ -244,6 +291,14 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
         targetGoal={challengeData.target}
         isSolo={!isTeamMode}
         onToggleMode={() => setIsTeamMode(!isTeamMode)}
+      />
+
+      {/* Server-Timed Attempt Counter & Expiry Countdown HUD */}
+      <AttemptStatusHud
+        moduleId={module.id}
+        soloActivityId={challengeData.soloActivityId}
+        classroomActivityId={challengeData.classroomActivityId}
+        isTeamMode={isTeamMode}
       />
 
       {/* Module Content Area */}

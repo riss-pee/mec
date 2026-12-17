@@ -250,6 +250,37 @@ export interface RecordActivityResult {
   mode: 'solo' | 'classroom';
 }
 
+export interface IssuedAttemptSnapshot {
+  attemptId: string;
+  expiresAt: string;
+  attemptNumber: number;
+  maxAttempts?: number;
+  mode: 'solo' | 'classroom';
+  moduleId: string;
+  activityId: string;
+}
+
+const attemptListeners = new Set<(snapshot: IssuedAttemptSnapshot) => void>();
+
+export const subscribeToAttemptUpdates = (
+  listener: (snapshot: IssuedAttemptSnapshot) => void
+): (() => void) => {
+  attemptListeners.add(listener);
+  return () => {
+    attemptListeners.delete(listener);
+  };
+};
+
+const emitAttemptUpdate = (snapshot: IssuedAttemptSnapshot) => {
+  attemptListeners.forEach((fn) => {
+    try {
+      fn(snapshot);
+    } catch {
+      // Ignore UI subscriber errors
+    }
+  });
+};
+
 export const issueLearningAttempt = async (
   moduleId: string,
   activityId: string,
@@ -268,23 +299,27 @@ export const issueLearningAttempt = async (
       throw new Error(data?.error || error?.message || 'Unable to issue server learning attempt.');
     }
 
-    return {
+    const result = {
       attemptId: data.attemptId,
       expiresAt: data.expiresAt,
       attemptNumber: Number(data.attemptNumber ?? 1),
       maxAttempts: typeof data.maxAttempts === 'number' ? data.maxAttempts : undefined,
       mode: (data.mode || mode) as 'solo' | 'classroom',
     };
+    emitAttemptUpdate({ ...result, moduleId, activityId });
+    return result;
   }
 
   if (isDevFallback) {
-    return {
+    const devResult = {
       attemptId: `dev_att_${Date.now()}`,
       expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
       attemptNumber: 1,
       maxAttempts: 3,
       mode,
     };
+    emitAttemptUpdate({ ...devResult, moduleId, activityId });
+    return devResult;
   }
 
   throw new Error('Progress service unavailable: Cloud connection required.');

@@ -712,3 +712,208 @@ export const updateSessionStatus = async (
 
   throw new Error('Service unavailable: Cannot update session status.');
 };
+
+export interface SessionProblemItem {
+  problemId: string;
+  moduleId: string;
+  title: string;
+  points: number;
+  maxAttempts: number;
+  attemptTtlMinutes: number;
+  eligibilityMode: string;
+  isAssigned: boolean;
+  matchesSessionModule: boolean;
+}
+
+export const setParticipantReady = async (
+  sessionId: string,
+  isReady: boolean
+): Promise<ClassroomSession> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data: success, error } = await supabase.rpc('set_participant_ready', {
+      p_session_id: sessionId,
+      p_is_ready: isReady,
+    });
+    if (error || !success) {
+      throw new Error(`Failed to update ready state: ${error?.message || 'Unauthorized'}`);
+    }
+    const updated = await getAuthoritativeSession(sessionId);
+    if (!updated) throw new Error('Ready status saved, but session refresh failed.');
+    broadcastSessionUpdate(updated);
+    return updated;
+  }
+
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current || current.id !== sessionId) throw new Error('No active dev session.');
+    if (current.participants.length > 0) {
+      current.participants[current.participants.length - 1].isReady = isReady;
+    }
+    broadcastSessionUpdate(current);
+    return current;
+  }
+
+  throw new Error('Service unavailable: Cannot update ready status.');
+};
+
+export const updateParticipantDisplay = async (
+  sessionId: string,
+  displayName: string,
+  avatar: string
+): Promise<ClassroomSession> => {
+  const cleanName = displayName.trim();
+  if (!cleanName) throw new Error('Display name cannot be empty.');
+
+  if (isSupabaseConfigured && supabase) {
+    const { data: success, error } = await supabase.rpc('update_participant_display', {
+      p_session_id: sessionId,
+      p_display_name: cleanName,
+      p_avatar: avatar || '🚀',
+    });
+    if (error || !success) {
+      throw new Error(`Failed to update participant profile: ${error?.message || 'Unauthorized'}`);
+    }
+    const updated = await getAuthoritativeSession(sessionId);
+    if (!updated) throw new Error('Display updated, but session refresh failed.');
+    broadcastSessionUpdate(updated);
+    return updated;
+  }
+
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current || current.id !== sessionId) throw new Error('No active dev session.');
+    if (current.participants.length > 0) {
+      current.participants[current.participants.length - 1].displayName = cleanName;
+      current.participants[current.participants.length - 1].avatar = avatar || '🚀';
+    }
+    broadcastSessionUpdate(current);
+    return current;
+  }
+
+  throw new Error('Service unavailable: Cannot update participant display.');
+};
+
+export const createTeacherClassroom = async (
+  name: string,
+  grade: string,
+  schoolName?: string
+): Promise<{ id: string; name: string; grade: string; schoolName?: string }> => {
+  const cleanName = name.trim();
+  const cleanGrade = grade.trim();
+  if (cleanName.length < 2) throw new Error('Classroom name must be at least 2 characters.');
+  if (!cleanGrade) throw new Error('Classroom grade is required.');
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('teacher_create_classroom', {
+      p_name: cleanName,
+      p_grade: cleanGrade,
+      p_school_name: schoolName?.trim() || null,
+    });
+    if (error || !data?.success || !data.classroom) {
+      throw new Error(`Failed to create classroom: ${error?.message || 'Unauthorized action'}`);
+    }
+    return data.classroom;
+  }
+
+  if (isDevFallback) {
+    return {
+      id: `cls_dev_${Date.now()}`,
+      name: cleanName,
+      grade: cleanGrade,
+      schoolName: schoolName?.trim() || 'Govt. Mizo High School, Aizawl',
+    };
+  }
+
+  throw new Error('Service unavailable: Cannot create classroom.');
+};
+
+export const getSessionProblemsForTeacher = async (
+  sessionId: string
+): Promise<SessionProblemItem[]> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('teacher_get_session_problems', {
+      p_session_id: sessionId,
+    });
+    if (error || !data?.success) {
+      throw new Error(`Failed to load session problems: ${error?.message || 'Unauthorized action'}`);
+    }
+    return Array.isArray(data.problems) ? data.problems : [];
+  }
+
+  if (isDevFallback) {
+    return Object.entries(DEV_PROBLEM_ANSWERS).map(([id, spec]) => ({
+      problemId: id,
+      moduleId: id.startsWith('fraction') ? 'fraction-zirna'
+        : id.startsWith('grid') ? 'fraction-grid'
+        : id.startsWith('symmetry') ? 'symmetry-match'
+        : id.startsWith('optics') ? 'optics-lab'
+        : id.startsWith('abacus') ? 'abacus-math'
+        : id.startsWith('coord') ? 'coordinate-defense'
+        : 'number-line-cruiser',
+      title: `Challenge: ${id}`,
+      points: spec.points,
+      maxAttempts: 3,
+      attemptTtlMinutes: 30,
+      eligibilityMode: 'classroom',
+      isAssigned: true,
+      matchesSessionModule: true,
+    }));
+  }
+
+  throw new Error('Service unavailable: Cannot load session problems.');
+};
+
+export const setSessionProblemAssignment = async (
+  sessionId: string,
+  problemId: string,
+  assigned: boolean,
+  maxAttempts?: number
+): Promise<void> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('teacher_set_session_problem_assignment', {
+      p_session_id: sessionId,
+      p_problem_id: problemId,
+      p_assigned: assigned,
+      p_max_attempts: maxAttempts ?? null,
+    });
+    if (error || !data?.success) {
+      throw new Error(`Failed to update session assignment: ${error?.message || 'Unauthorized action'}`);
+    }
+    return;
+  }
+
+  if (isDevFallback) {
+    return;
+  }
+
+  throw new Error('Service unavailable: Cannot modify session assignments.');
+};
+
+export const removeSessionParticipant = async (
+  sessionId: string,
+  participantId: string
+): Promise<ClassroomSession> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data: success, error } = await supabase.rpc('teacher_remove_session_participant', {
+      p_session_id: sessionId,
+      p_participant_id: participantId,
+    });
+    if (error || !success) {
+      throw new Error(`Failed to remove participant: ${error?.message || 'Unauthorized action'}`);
+    }
+    const updated = await getAuthoritativeSession(sessionId);
+    if (!updated) throw new Error('Participant removed, but session refresh failed.');
+    broadcastSessionUpdate(updated);
+    return updated;
+  }
+
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current || current.id !== sessionId) throw new Error('No active session.');
+    current.participants = current.participants.filter((p) => p.id !== participantId);
+    broadcastSessionUpdate(current);
+    return current;
+  }
+
+  throw new Error('Service unavailable: Cannot remove participant.');
+};

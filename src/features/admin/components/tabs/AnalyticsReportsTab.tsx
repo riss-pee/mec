@@ -21,6 +21,10 @@ export const AnalyticsReportsTab: React.FC<AnalyticsReportsTabProps> = ({ stats 
   const [dateRange, setDateRange] = useState<'7d' | '30d' | 'ytd'>('7d');
 
   const handleExportCSV = () => {
+    const moduleRows = stats.moduleAccuracy
+      .map((m) => `"${m.title.replace(/"/g, '""')}",${m.accuracyPct !== null ? `${m.accuracyPct}%` : 'No telemetry'},${m.attempts} attempts`)
+      .join('\n');
+
     const csvContent =
       'data:text/csv;charset=utf-8,' +
       'Metric,Value,Period\n' +
@@ -29,10 +33,10 @@ export const AnalyticsReportsTab: React.FC<AnalyticsReportsTabProps> = ({ stats 
       `Classrooms Registered,${stats.registeredClassrooms},${dateRange}\n` +
       `Active Sessions,${stats.activeClassroomSessions},${dateRange}\n` +
       `Completed Challenges,${stats.totalCompletedChallenges},${dateRange}\n` +
-      'Fractions Accuracy,92%,Statewide\n' +
-      'Geometry & Symmetry Accuracy,88%,Statewide\n' +
-      'Mental Math Soroban Accuracy,95%,Statewide\n' +
-      'Ray Optics Accuracy,84%,Statewide\n';
+      `Daily Active Users (24h),${stats.dailyActiveUsers},24h\n` +
+      `Weekly Active Users (7d),${stats.weeklyActiveUsers},7d\n` +
+      `Authoritative Avg Score,${stats.avgAccuracyPct !== null ? `${stats.avgAccuracyPct}%` : 'No telemetry'},${dateRange}\n` +
+      (moduleRows ? `${moduleRows}\n` : '');
 
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
@@ -47,19 +51,10 @@ export const AnalyticsReportsTab: React.FC<AnalyticsReportsTabProps> = ({ stats 
   const handleExportJSON = () => {
     const data = {
       generatedAt: new Date().toISOString(),
-      reportScope: 'Mizoram Education Centre STEM Analytics',
+      reportScope: 'Mizoram Education Centre STEM Analytics (Authoritative DB Telemetry)',
       dateRange,
       aggregatedStats: stats,
-      domainMastery: {
-        fractions: '92%',
-        geometry: '88%',
-        mentalMath: '95%',
-        physics: '84%',
-      },
-      bilingualRatio: {
-        english: '58%',
-        mizo: '42%',
-      },
+      moduleAccuracy: stats.moduleAccuracy,
     };
     const jsonBlob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(jsonBlob);
@@ -143,113 +138,101 @@ export const AnalyticsReportsTab: React.FC<AnalyticsReportsTabProps> = ({ stats 
       {/* Analytics Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
         <div className="p-4 bg-[#161D2B] border-2 border-black rounded-xl shadow-[3px_3px_0px_#000]">
-          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Daily Active Users (DAU)</span>
-          <div className="text-2xl font-black text-white">184 Learners</div>
-          <div className="text-[11px] text-[#06D6A0] font-bold mt-1">+14% vs previous week</div>
+          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Daily Active Users (24h)</span>
+          <div className="text-2xl font-black text-white">{stats.dailyActiveUsers.toLocaleString()} Learners</div>
+          <div className="text-[11px] text-[#06D6A0] font-bold mt-1">Measured from learning_activity</div>
         </div>
 
         <div className="p-4 bg-[#161D2B] border-2 border-black rounded-xl shadow-[3px_3px_0px_#000]">
-          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Weekly Active Users (WAU)</span>
-          <div className="text-2xl font-black text-white">890 Learners</div>
-          <div className="text-[11px] text-[#38BDF8] font-bold mt-1">4.8 avg sessions/student</div>
+          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Weekly Active Users (7d)</span>
+          <div className="text-2xl font-black text-white">{stats.weeklyActiveUsers.toLocaleString()} Learners</div>
+          <div className="text-[11px] text-[#38BDF8] font-bold mt-1">
+            {stats.weeklyActiveUsers > 0
+              ? `${(stats.weeklyActivity.reduce((a, b) => a + b.challenges, 0) / stats.weeklyActiveUsers).toFixed(1)} avg activities/learner`
+              : 'No 7-day activity recorded'}
+          </div>
         </div>
 
         <div className="p-4 bg-[#161D2B] border-2 border-black rounded-xl shadow-[3px_3px_0px_#000]">
-          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Avg Session Length</span>
-          <div className="text-2xl font-black text-[#FFD166]">28.4 Minutes</div>
-          <div className="text-[11px] text-slate-400 font-bold mt-1">High engagement depth</div>
+          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Total Completed Labs</span>
+          <div className="text-2xl font-black text-[#FFD166]">{stats.totalCompletedChallenges.toLocaleString()}</div>
+          <div className="text-[11px] text-slate-400 font-bold mt-1">{stats.registeredClassrooms} registered classrooms</div>
         </div>
 
         <div className="p-4 bg-[#161D2B] border-2 border-black rounded-xl shadow-[3px_3px_0px_#000]">
-          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">Statewide Challenge Accuracy</span>
-          <div className="text-2xl font-black text-emerald-400">91.8% Correct</div>
-          <div className="text-[11px] text-slate-400 font-bold mt-1">Equal scoring weight</div>
+          <span className="text-slate-400 text-[11px] uppercase font-bold block mb-1">7-Day Score Accuracy</span>
+          <div className="text-2xl font-black text-emerald-400">
+            {stats.avgAccuracyPct !== null ? `${stats.avgAccuracyPct}%` : '—'}
+          </div>
+          <div className="text-[11px] text-slate-400 font-bold mt-1">Server-validated attempts</div>
         </div>
       </div>
 
-      {/* Subject Domain Breakdown & Language Distribution */}
+      {/* Subject Domain Breakdown & Telemetry Coverage */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 font-mono text-xs">
-        {/* Subject Accuracy */}
+        {/* Module Accuracy */}
         <div className="p-5 sm:p-6 bg-[#161D2B] border-2 border-black rounded-2xl shadow-[4px_4px_0px_#000] space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
               <Award className="w-4 h-4 text-[#FFD166]" />
-              <span>Subject Domain Mastery Accuracy</span>
+              <span>Module Mastery Accuracy (7-Day)</span>
             </h2>
           </div>
 
-          <div className="space-y-3">
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span>Fractions & Spatial Division</span>
-                <strong className="text-white">92%</strong>
-              </div>
-              <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden border border-black">
-                <div className="bg-[#FFD166] h-full rounded-full" style={{ width: '92%' }} />
-              </div>
+          {stats.moduleAccuracy.length === 0 ? (
+            <div className="text-slate-400 py-4">No module telemetry recorded in this window.</div>
+          ) : (
+            <div className="space-y-3">
+              {stats.moduleAccuracy.slice(0, 5).map((m) => (
+                <div key={m.moduleId}>
+                  <div className="flex justify-between text-slate-300 mb-1">
+                    <span className="truncate pr-2">{m.title}</span>
+                    <strong className="text-white shrink-0">
+                      {m.accuracyPct !== null ? `${m.accuracyPct}% (${m.attempts})` : 'No data'}
+                    </strong>
+                  </div>
+                  <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden border border-black">
+                    <div
+                      className="bg-[#06D6A0] h-full rounded-full"
+                      style={{ width: `${m.accuracyPct ?? 0}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span>Geometry & Coordinate Symmetry</span>
-                <strong className="text-white">88%</strong>
-              </div>
-              <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden border border-black">
-                <div className="bg-[#C4B5FD] h-full rounded-full" style={{ width: '88%' }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span>Mental Arithmetic & Soroban Counting</span>
-                <strong className="text-white">95%</strong>
-              </div>
-              <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden border border-black">
-                <div className="bg-[#06D6A0] h-full rounded-full" style={{ width: '95%' }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span>Physics & Ray Tracing Optics</span>
-                <strong className="text-white">84%</strong>
-              </div>
-              <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden border border-black">
-                <div className="bg-[#38BDF8] h-full rounded-full" style={{ width: '84%' }} />
-              </div>
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* Bilingual Instruction Distribution */}
+        {/* Institutional Overview & Telemetry Coverage */}
         <div className="p-5 sm:p-6 bg-[#161D2B] border-2 border-black rounded-2xl shadow-[4px_4px_0px_#000] space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
               <Globe className="w-4 h-4 text-emerald-400" />
-              <span>Bilingual Instruction & Audio Telemetry</span>
+              <span>Platform Telemetry Coverage</span>
             </h2>
           </div>
 
-          <div className="space-y-4 pt-2">
+          <div className="space-y-3 pt-1">
             <div className="p-4 bg-[#0E131F] rounded-xl border border-slate-800 flex items-center justify-between">
               <div>
-                <strong className="text-white block text-sm">English Instruction Mode</strong>
-                <span className="text-slate-400 text-[11px]">Primary medium in urban high schools</span>
+                <strong className="text-white block text-sm">Live Classroom Sessions</strong>
+                <span className="text-slate-400 text-[11px]">Currently in lobby or active state</span>
               </div>
               <div className="text-right">
-                <div className="text-xl font-black text-[#38BDF8]">58%</div>
-                <span className="text-[10px] text-slate-500">1,070 sessions</span>
+                <div className="text-xl font-black text-[#38BDF8]">{stats.activeClassroomSessions}</div>
+                <span className="text-[10px] text-slate-500">live now</span>
               </div>
             </div>
 
             <div className="p-4 bg-[#0E131F] rounded-xl border border-slate-800 flex items-center justify-between">
               <div>
-                <strong className="text-white block text-sm">Mizo Language Mode (Zirlai)</strong>
-                <span className="text-slate-400 text-[11px]">Localized audio guidance & native labels</span>
+                <strong className="text-white block text-sm">English / Mizo Preference Split</strong>
+                <span className="text-slate-400 text-[11px]">
+                  Stored client-side only when functional storage is consented (not centrally tracked)
+                </span>
               </div>
               <div className="text-right">
-                <div className="text-xl font-black text-[#06D6A0]">42%</div>
-                <span className="text-[10px] text-slate-500">775 sessions</span>
+                <div className="text-xs font-black text-[#06D6A0]">DPDP Local-Only</div>
               </div>
             </div>
           </div>

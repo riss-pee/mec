@@ -4,7 +4,7 @@ import { Hub } from './Hub';
 import { NavigationDock } from './components/NavigationDock';
 import { ModuleWrapper } from './components/ModuleWrapper';
 import { CommandPalette } from './components/CommandPalette';
-import { MODULES_REGISTRY, ModuleInfo } from './data/modulesRegistry';
+import { MODULES_REGISTRY } from './data/modulesRegistry';
 import { LegalViewId } from './types/legal';
 
 // Legal & Governance Views (Lazy loaded to minimize initial Hub bundle)
@@ -46,7 +46,7 @@ const CoordinateDefenseApp = lazy(() => import('./modules/coordinate-defense/App
 const OpticsLabApp = lazy(() => import('./modules/optics-lab/App'));
 const NumberLineCruiserApp = lazy(() => import('./modules/number-line-cruiser/App'));
 
-const MODULE_COMPONENTS: Record<string, React.LazyExoticComponent<React.ComponentType<any>>> = {
+const MODULE_COMPONENTS: Record<string, React.LazyExoticComponent<React.ComponentType<Record<string, never>>>> = {
   'fraction-zirna': FractionZirnaApp,
   'fraction-grid': FractionGridApp,
   'symmetry-match': SymmetryApp,

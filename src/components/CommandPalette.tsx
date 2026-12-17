@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, X, ArrowRight, Layers, Sparkles } from 'lucide-react';
-import { MODULES_REGISTRY, ModuleInfo } from '../data/modulesRegistry';
+import { Search, X, ArrowRight, Layers } from 'lucide-react';
+import { MODULES_REGISTRY } from '../data/modulesRegistry';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -17,11 +17,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
+        setQuery('');
         onClose();
       }
     };

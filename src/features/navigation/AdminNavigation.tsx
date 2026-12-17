@@ -8,7 +8,6 @@ import {
   Layers,
   BarChart3,
   Settings,
-  Shield,
   ChevronDown,
   LogOut,
   ArrowLeft,

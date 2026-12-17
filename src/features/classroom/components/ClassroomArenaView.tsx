@@ -2,27 +2,25 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Trophy, 
-  Users, 
   ArrowRight, 
   Play, 
-  Sparkles, 
-  ShieldCheck, 
-  Copy, 
   Check, 
-  Flame, 
   Share2, 
   Target, 
-  RotateCcw,
+  Medal,
+  Star,
   Zap,
-  Award,
-  Crown
+  Copy,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
+import { useTranslation } from '../../../i18n';
 import { 
   getActiveSession, 
   getMyActiveSessions,
   getActiveCloudTeamId,
   joinSessionWithCode, 
+  setParticipantReady,
+  updateParticipantDisplay,
   subscribeToClassroomEvents,
   isDevFallback,
 } from '../services/classroomService';
@@ -41,11 +39,14 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
   onBackToHub,
 }) => {
   const { user } = useAuth();
+  const { lang, setLang, t } = useTranslation();
   const [session, setSession] = useState<ClassroomSession | null>(getActiveSession());
   const [inputCode, setInputCode] = useState(isDevFallback ? 'ZIRNA-4821' : '');
   const [nickname, setNickname] = useState(user?.displayName || '');
   const [selectedTeam, setSelectedTeam] = useState<TeamId>('alpha');
   const [isJoined, setIsJoined] = useState(false);
+  const [isReady, setIsReady] = useState(true);
+  const [isUpdatingLobby, setIsUpdatingLobby] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
@@ -119,6 +120,58 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
     }
   };
 
+  const handleToggleReady = async () => {
+    if (!session) return;
+    const nextReady = !isReady;
+    setIsUpdatingLobby(true);
+    try {
+      const updated = await setParticipantReady(session.id, nextReady);
+      setSession(updated);
+      setIsReady(nextReady);
+      toast.success(nextReady ? 'Marked as Ready in lobby!' : 'Paused — marked as Not Ready');
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to update ready status.');
+    } finally {
+      setIsUpdatingLobby(false);
+    }
+  };
+
+  const handleUpdateDisplay = async () => {
+    if (!session) return;
+    const cleanName = nickname.trim() || user?.displayName || 'Player';
+    setIsUpdatingLobby(true);
+    try {
+      const updated = await updateParticipantDisplay(session.id, cleanName, user?.avatar || '🚀');
+      setSession(updated);
+      toast.success('Updated lobby display name!');
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to update display name.');
+    } finally {
+      setIsUpdatingLobby(false);
+    }
+  };
+
+  const rankedTeams = session
+    ? (Object.values(session.teams)).slice().sort((a, b) =>
+        b.score - a.score || b.accuracy - a.accuracy || b.completedChallenges - a.completedChallenges
+      )
+    : [];
+
+  const topScorer = session && session.participants.length > 0
+    ? session.participants.slice().sort((a, b) => b.individualScore - a.individualScore)[0]
+    : null;
+
+  const sharpshooter = session && session.participants.length > 0
+    ? session.participants
+        .filter((p) => p.answersSubmitted > 0)
+        .slice()
+        .sort((a, b) => b.accuracyPct - a.accuracyPct || b.individualScore - a.individualScore)[0] || null
+    : null;
+
+  const mostActive = session && session.participants.length > 0
+    ? session.participants.slice().sort((a, b) => b.answersSubmitted - a.answersSubmitted)[0]
+    : null;
+
   return (
     <div className="min-h-screen bg-[#F5F5F0] text-slate-900 font-sans pb-28">
       {/* Top Header / Breadcrumb */}
@@ -129,7 +182,7 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
               onClick={onBackToHub}
               className="text-xs font-mono font-bold text-slate-600 hover:text-black transition-colors cursor-pointer"
             >
-              ← Back to Overview
+              {t.arena.backToHub}
             </button>
             <span className="text-slate-400 font-mono text-xs">•</span>
             <span className="text-xs font-mono font-bold text-black bg-[#FFD166] px-2 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000]">
@@ -137,12 +190,41 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              role="radiogroup"
+              aria-label="Language Selection"
+              className="hidden sm:flex items-center bg-white border-2 border-black rounded-md p-0.5 text-[10px] font-mono font-bold shadow-[1px_1px_0px_#000]"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={lang === 'EN'}
+                onClick={() => setLang('EN')}
+                className={`px-2 py-0.5 rounded-xs cursor-pointer ${
+                  lang === 'EN' ? 'bg-black text-white' : 'text-slate-600 hover:text-black'
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={lang === 'MIZO'}
+                onClick={() => setLang('MIZO')}
+                className={`px-2 py-0.5 rounded-xs cursor-pointer ${
+                  lang === 'MIZO' ? 'bg-black text-[#FFD166]' : 'text-slate-600 hover:text-black'
+                }`}
+              >
+                MIZO
+              </button>
+            </div>
+
             <button
               onClick={onNavigateTeacherDashboard}
               className="retro-btn px-3 py-1 rounded-md bg-[#C4B5FD] hover:bg-[#b8a4fc] border-2 border-black font-mono font-bold text-xs text-black shadow-[2px_2px_0px_#000] cursor-pointer"
             >
-              Teacher Control Panel →
+              {t.arena.teacherPanel}
             </button>
           </div>
         </div>
@@ -159,14 +241,14 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
             <div>
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-[#FFD166] border-2 border-black text-black font-mono font-bold text-xs uppercase tracking-wider mb-3 shadow-[2px_2px_0px_#000]">
                 <Trophy className="w-3.5 h-3.5 text-black" />
-                <span>MULTI-DEVICE CLASSROOM MULTIPLAYER</span>
+                <span>{t.arena.badge}</span>
               </div>
 
               <h1 className="text-2xl sm:text-4xl font-black text-black font-sans uppercase tracking-tight">
-                Classroom STEM Arena & Team Battles
+                {t.arena.heroTitle}
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 font-medium font-sans mt-1 max-w-2xl">
-                Collaborate with classmates in real time. Solve fraction puzzles, guide ray-tracing beams, and battle in teams across Alpha, Beta, Gamma, and Delta!
+                {t.arena.heroSubtitle}
               </p>
             </div>
 
@@ -177,7 +259,7 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
                 className="w-full lg:w-96 p-4 bg-[#FFFDF5] border-3 border-black rounded-xl brutal-shadow-sm font-mono text-xs space-y-3"
               >
                 <div className="font-black text-xs uppercase tracking-wider text-black">
-                  Enter Classroom Session:
+                  {t.arena.enterSession}
                 </div>
 
                 <div>
@@ -215,32 +297,64 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
                   type="submit"
                   className="retro-btn w-full py-2 bg-[#06D6A0] hover:bg-[#05b888] text-black border-2 border-black rounded-lg font-bold text-xs shadow-[2px_2px_0px_#000] flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>Join Live Arena</span>
+                  <span>{t.arena.joinBtn}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </form>
             )}
 
             {isJoined && session && (
-              <div className="p-4 bg-white border-3 border-black rounded-xl brutal-shadow-sm flex items-center gap-4">
-                <div>
-                  <div className="text-[10px] font-mono uppercase font-bold text-slate-500">
-                    YOUR CLASSROOM SESSION
+              <div className="p-4 bg-white border-3 border-black rounded-xl brutal-shadow-sm space-y-3 min-w-[280px]">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[10px] font-mono uppercase font-bold text-slate-500">
+                      YOUR CLASSROOM SESSION
+                    </div>
+                    <div className="font-mono font-black text-2xl tracking-wider text-black">
+                      {session.code}
+                    </div>
+                    <div className="text-[11px] font-mono font-bold text-emerald-700">
+                      Connected as: {nickname || user?.displayName || 'Player'} • Host: {session.hostName}
+                    </div>
                   </div>
-                  <div className="font-mono font-black text-2xl tracking-wider text-black">
-                    {session.code}
-                  </div>
-                  <div className="text-[11px] font-mono font-bold text-emerald-700">
-                    Connected as: {nickname || user?.displayName || 'Player'} • Host: {session.hostName}
-                  </div>
+                  <button
+                    onClick={handleCopyCode}
+                    className="retro-btn p-2 rounded-lg border-2 border-black bg-[#FFD166] text-black shadow-[2px_2px_0px_#000] cursor-pointer"
+                    title="Share session code"
+                  >
+                    {copiedCode ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                  </button>
                 </div>
-                <button
-                  onClick={handleCopyCode}
-                  className="retro-btn p-2 rounded-lg border-2 border-black bg-[#FFD166] text-black shadow-[2px_2px_0px_#000] cursor-pointer"
-                  title="Share session code"
-                >
-                  {copiedCode ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-                </button>
+
+                {session.status !== 'completed' && (
+                  <div className="pt-2 border-t border-black/10 flex flex-wrap items-center gap-2 font-mono text-xs">
+                    <button
+                      type="button"
+                      disabled={isUpdatingLobby}
+                      onClick={handleToggleReady}
+                      className={`px-3 py-1.5 rounded-lg border-2 border-black font-black shadow-[1px_1px_0px_#000] cursor-pointer disabled:opacity-50 ${
+                        isReady ? 'bg-[#06D6A0] text-black' : 'bg-[#FFFDF5] text-slate-700'
+                      }`}
+                    >
+                      {isReady ? '✓ Ready in Lobby' : 'Mark Ready'}
+                    </button>
+                    <input
+                      type="text"
+                      value={nickname}
+                      onChange={(e) => setNickname(e.target.value)}
+                      placeholder="Arena nickname"
+                      className="px-2 py-1 bg-[#FFFDF5] border border-black rounded text-xs w-32"
+                    />
+                    <button
+                      type="button"
+                      disabled={isUpdatingLobby}
+                      onClick={handleUpdateDisplay}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-black rounded font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Update Name
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -329,8 +443,11 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
                             <span
                               key={m.id}
                               className="px-2 py-1 rounded bg-[#FFFDF5] border border-black text-xs font-bold shadow-[1px_1px_0px_#000] flex items-center gap-1"
-                              title={`${m.displayName} (${m.individualScore} pts)`}
+                              title={`${m.displayName} (${m.individualScore} pts • ${m.isReady ? 'Ready' : 'Not Ready'})`}
                             >
+                              <span
+                                className={`w-2 h-2 rounded-full ${m.isReady ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                              />
                               <span>{m.avatar}</span>
                               <span className="truncate max-w-[70px]">{m.displayName}</span>
                             </span>
@@ -357,9 +474,95 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
         )}
 
         {/* ============================================================
-            3. LIVE ARENA STAGE (Active Collaborative Mission)
+            3. END-OF-SESSION PODIUM & INDIVIDUAL RECOGNITION
             ============================================================ */}
-        {session && (
+        {session && session.status === 'completed' && (
+          <section className="bg-[#FFFDF5] border-3 border-black brutal-shadow rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-2 border-black/10">
+              <div>
+                <span className="text-xs font-mono font-black uppercase text-black bg-[#06D6A0] px-2.5 py-1 rounded border border-black shadow-[1px_1px_0px_#000]">
+                  SESSION COMPLETED — FINAL PODIUM
+                </span>
+                <h3 className="text-2xl sm:text-3xl font-black text-black font-sans uppercase mt-2">
+                  {session.title} — Results &amp; Awards
+                </h3>
+                <p className="text-xs text-slate-600 font-mono mt-0.5">
+                  Authoritative final standings across {session.participants.length} participant(s).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const summary = rankedTeams
+                    .map((t, idx) => `#${idx + 1} ${t.name}: ${t.score} pts (${t.accuracy}% acc)`)
+                    .join('\n');
+                  navigator.clipboard?.writeText(`Zirna Arena Results (${session.code}):\n${summary}`);
+                  toast.success('Final podium standings copied to clipboard!');
+                }}
+                className="retro-btn px-4 py-2 bg-[#FFD166] text-black border-2 border-black rounded-lg font-mono font-bold text-xs shadow-[2px_2px_0px_#000] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Class Standings</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
+              {rankedTeams.map((t, idx) => {
+                const medal = idx === 0 ? '🥇 1ST PLACE' : idx === 1 ? '🥈 2ND PLACE' : idx === 2 ? '🥉 3RD PLACE' : '#4 RANK';
+                return (
+                  <div
+                    key={t.id}
+                    className={`p-4 rounded-xl border-2 border-black shadow-[3px_3px_0px_#000] ${
+                      idx === 0 ? 'bg-[#FFD166]' : 'bg-white'
+                    }`}
+                  >
+                    <div className="text-[11px] font-black uppercase text-black mb-1">{medal}</div>
+                    <div className="text-base font-black text-black">{t.name}</div>
+                    <div className="text-xl font-black text-black mt-1">{t.score} PTS</div>
+                    <div className="text-[11px] text-slate-700 mt-1">
+                      {t.accuracy}% accuracy • {t.completedChallenges} solved
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono text-xs">
+              <div className="p-4 bg-white border-2 border-black rounded-xl flex items-center gap-3">
+                <Trophy className="w-6 h-6 text-amber-500 shrink-0" />
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-500">Top Scorer (MVP)</div>
+                  <div className="font-black text-sm text-black">
+                    {topScorer ? `${topScorer.avatar} ${topScorer.displayName} (${topScorer.individualScore} pts)` : 'No submissions recorded'}
+                  </div>
+                </div>
+              </div>
+              <div className="p-4 bg-white border-2 border-black rounded-xl flex items-center gap-3">
+                <Medal className="w-6 h-6 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-500">Precision Sharpshooter</div>
+                  <div className="font-black text-sm text-black">
+                    {sharpshooter ? `${sharpshooter.avatar} ${sharpshooter.displayName} (${sharpshooter.accuracyPct}%)` : 'No verified answers yet'}
+                  </div>
+                </div>
+              </div>
+              <div className="p-4 bg-white border-2 border-black rounded-xl flex items-center gap-3">
+                <Zap className="w-6 h-6 text-purple-600 shrink-0" />
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-500">Most Active Teammate</div>
+                  <div className="font-black text-sm text-black">
+                    {mostActive ? `${mostActive.avatar} ${mostActive.displayName} (${mostActive.answersSubmitted} tries)` : 'No activity yet'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ============================================================
+            4. LIVE ARENA STAGE (Active Collaborative Mission)
+            ============================================================ */}
+        {session && session.status !== 'completed' && (
           <section className="bg-white border-3 border-black brutal-shadow rounded-2xl p-6 sm:p-8">
             <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-6 border-b-2 border-black/10">
               <div>

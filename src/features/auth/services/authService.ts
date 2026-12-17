@@ -1063,6 +1063,21 @@ export const signOutUser = async (): Promise<void> => {
   localStorage.removeItem(LOCAL_STORAGE_USER_KEY);
 };
 
+export const revokeAllMyStudentSessions = async (): Promise<void> => {
+  if (isSupabaseConfigured && supabase) {
+    const { error: revErr } = await supabase.rpc('revoke_all_my_student_sessions');
+    if (revErr) {
+      throw new Error(`Failed to revoke all student sessions: ${revErr.message}`);
+    }
+    try {
+      await supabase.auth.signOut({ scope: 'global' });
+    } catch {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    }
+  }
+  localStorage.removeItem(LOCAL_STORAGE_USER_KEY);
+};
+
 // 7. CLASSROOM TEAM MANAGEMENT (Dev offline sandbox only; production uses live session team RPCs)
 export const getStoredTeams = (): ClassroomTeam[] => {
   if (isDevFallback) {

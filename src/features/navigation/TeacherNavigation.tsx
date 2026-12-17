@@ -7,14 +7,11 @@ import {
   ClipboardList,
   LayoutDashboard,
   ChevronDown,
-  Sparkles,
-  User,
-  Settings,
-  ShieldCheck,
-  LogOut,
-  Menu,
-  X,
-  Plus,
+  Sparkles, 
+  ShieldCheck, 
+  LogOut, 
+  Menu, 
+  X, 
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useTranslation } from '../../i18n';
@@ -40,7 +37,7 @@ export const TeacherNavigation: React.FC<TeacherNavigationProps> = ({
   onOpenStoragePreferences,
 }) => {
   const { user, signOut, setIsProfileModalOpen } = useAuth();
-  const { lang, setLang } = useTranslation();
+  const { lang, setLang, t } = useTranslation();
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -82,7 +79,7 @@ export const TeacherNavigation: React.FC<TeacherNavigationProps> = ({
             }`}
           >
             <Home className="w-3.5 h-3.5" />
-            <span>Home</span>
+            <span>{t.dashNav.home}</span>
           </button>
 
           <button
@@ -94,7 +91,7 @@ export const TeacherNavigation: React.FC<TeacherNavigationProps> = ({
             }`}
           >
             <School className="w-3.5 h-3.5 text-emerald-800" />
-            <span>My Classrooms</span>
+            <span>{t.dashNav.myClassrooms}</span>
           </button>
 
           <button
@@ -106,7 +103,7 @@ export const TeacherNavigation: React.FC<TeacherNavigationProps> = ({
             }`}
           >
             <Users className="w-3.5 h-3.5 text-emerald-800" />
-            <span>My Students</span>
+            <span>{t.dashNav.myStudents}</span>
           </button>
 
           <button
@@ -118,7 +115,7 @@ export const TeacherNavigation: React.FC<TeacherNavigationProps> = ({
             }`}
           >
             <ClipboardList className="w-3.5 h-3.5 text-cyan-800" />
-            <span>Assignments</span>
+            <span>{t.dashNav.assignments}</span>
           </button>
 
           <button

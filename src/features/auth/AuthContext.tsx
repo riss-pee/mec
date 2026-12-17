@@ -26,6 +26,7 @@ interface AuthContextType {
   adminSignIn: (creds: SignInCredentials) => Promise<UserProfile>;
   signUp: (creds: SignUpCredentials) => Promise<UserProfile>;
   signOut: () => Promise<void>;
+  signOutAllDevices: () => Promise<void>;
   enterAsGuest: (nickname?: string) => UserProfile;
   updateProfile: (data: Partial<UserProfile>) => Promise<UserProfile | null>;
   isAuthModalOpen: boolean;
@@ -157,6 +158,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     toast.info('Signed out successfully.');
   };
 
+  const signOutAllDevices = async (): Promise<void> => {
+    try {
+      await authService.revokeAllMyStudentSessions();
+      setUser(null);
+      toast.success('All active sessions across all devices have been revoked.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to sign out all devices.');
+      throw err;
+    }
+  };
+
   const enterAsGuest = (nickname?: string): UserProfile => {
     const guest = authService.createGuestSession(nickname);
     setUser(guest);
@@ -206,6 +218,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         adminSignIn,
         signUp,
         signOut,
+        signOutAllDevices,
         enterAsGuest,
         updateProfile,
         isAuthModalOpen,

@@ -12,6 +12,7 @@ import {
   PlatformSettings,
   UserAccountStatus,
   PrivacyRequestStatus,
+  XpLedgerHealth,
 } from '../types';
 import { UserRole } from '../../auth/types';
 
@@ -214,12 +215,14 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       category: m.category,
     }));
 
-    // Compute real 7-day activity from learning_activity table
-    const sevenDaysAgo = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+    // Compute real 7-day activity & accuracy telemetry from learning_activity table
+    const nowMs = Date.now();
+    const oneDayAgoMs = nowMs - 24 * 60 * 60 * 1000;
+    const sevenDaysAgo = new Date(nowMs - 6 * 24 * 60 * 60 * 1000);
     sevenDaysAgo.setUTCHours(0, 0, 0, 0);
     const { data: recentRows, error: activityErr } = await supabase
       .from('learning_activity')
-      .select('user_id, created_at')
+      .select('user_id, module_id, score, max_score, created_at')
       .gte('created_at', sevenDaysAgo.toISOString());
 
     if (activityErr) {
@@ -238,13 +241,54 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       });
     }
 
-    (recentRows || []).forEach((row: { user_id: string; created_at: string }) => {
+    const dauUsers = new Set<string>();
+    const wauUsers = new Set<string>();
+    let totalScoreSum = 0;
+    let totalMaxSum = 0;
+    const modStats = new Map<string, { scoreSum: number; maxSum: number; attempts: number }>();
+
+    (recentRows || []).forEach((row: {
+      user_id: string | null;
+      module_id: string | null;
+      score: number | null;
+      max_score: number | null;
+      created_at: string;
+    }) => {
       const key = row.created_at?.slice(0, 10);
       const bucket = buckets.find((b) => b.dateKey === key);
+      const createdMs = Date.parse(row.created_at);
       if (bucket) {
         bucket.challenges += 1;
         if (row.user_id) bucket.users.add(row.user_id);
       }
+      if (row.user_id) {
+        wauUsers.add(row.user_id);
+        if (!Number.isNaN(createdMs) && createdMs >= oneDayAgoMs) {
+          dauUsers.add(row.user_id);
+        }
+      }
+      const maxVal = typeof row.max_score === 'number' && row.max_score > 0 ? row.max_score : 100;
+      const scoreVal = typeof row.score === 'number' ? Math.max(0, Math.min(maxVal, row.score)) : 0;
+      totalScoreSum += scoreVal;
+      totalMaxSum += maxVal;
+
+      if (row.module_id) {
+        const entry = modStats.get(row.module_id) || { scoreSum: 0, maxSum: 0, attempts: 0 };
+        entry.scoreSum += scoreVal;
+        entry.maxSum += maxVal;
+        entry.attempts += 1;
+        modStats.set(row.module_id, entry);
+      }
+    });
+
+    const moduleAccuracy = modules.map((m) => {
+      const entry = modStats.get(m.id);
+      return {
+        moduleId: m.id,
+        title: m.title,
+        attempts: entry?.attempts || 0,
+        accuracyPct: entry && entry.maxSum > 0 ? Math.round((entry.scoreSum / entry.maxSum) * 100) : null,
+      };
     });
 
     return {
@@ -254,12 +298,16 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       registeredClassrooms: registeredClassrooms || 0,
       activeClassroomSessions: activeClassroomSessions || 0,
       totalCompletedChallenges: totalCompletedChallenges || 0,
+      dailyActiveUsers: dauUsers.size,
+      weeklyActiveUsers: wauUsers.size,
+      avgAccuracyPct: totalMaxSum > 0 ? Math.round((totalScoreSum / totalMaxSum) * 1000) / 10 : null,
       topModules,
       weeklyActivity: buckets.map((b) => ({
         day: b.day,
         challenges: b.challenges,
         activeUsers: b.users.size,
       })),
+      moduleAccuracy,
     };
   }
 
@@ -268,16 +316,26 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
     const classrooms = await getClassrooms();
     const sessions = await getLiveSessions();
     const modules = await getModules();
+    const studentsCount = users.filter((u) => u.role === 'student').length;
 
     return {
-      totalStudents: users.filter((u) => u.role === 'student').length,
+      totalStudents: studentsCount,
       totalTeachers: users.filter((u) => u.role === 'teacher').length,
       totalAdmins: users.filter((u) => u.role === 'admin').length,
       registeredClassrooms: classrooms.length,
       activeClassroomSessions: sessions.filter((s) => s.status === 'active' || s.status === 'lobby').length,
       totalCompletedChallenges: 1845,
+      dailyActiveUsers: studentsCount,
+      weeklyActiveUsers: studentsCount,
+      avgAccuracyPct: 91.8,
       topModules: modules.slice(0, 4).map((m) => ({ id: m.id, title: m.title, count: m.totalRuns, category: m.category })),
       weeklyActivity: [],
+      moduleAccuracy: modules.slice(0, 4).map((m) => ({
+        moduleId: m.id,
+        title: m.title,
+        accuracyPct: m.completionRate,
+        attempts: m.totalRuns,
+      })),
     };
   }
 
@@ -928,4 +986,65 @@ export const updatePlatformSettings = async (
   }
 
   throw new Error('Service unavailable: Cannot update platform settings.');
+};
+
+// 11. XP LEDGER HEALTH & ADMIN RECONCILIATION
+export const getXpLedgerHealth = async (): Promise<XpLedgerHealth> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('admin_get_xp_ledger_health');
+    if (error || !data?.success) {
+      throw new Error(`Failed to verify XP ledger parity: ${error?.message || 'Unauthorized action'}`);
+    }
+    return {
+      checkedAt: data.checkedAt || new Date().toISOString(),
+      totalStudents: Number(data.totalStudents ?? 0),
+      totalProfilePoints: Number(data.totalProfilePoints ?? 0),
+      totalLedgerPoints: Number(data.totalLedgerPoints ?? 0),
+      mismatchedCount: Number(data.mismatchedCount ?? 0),
+      inSync: Boolean(data.inSync),
+      mismatches: Array.isArray(data.mismatches) ? data.mismatches : [],
+    };
+  }
+
+  if (isDevFallback) {
+    const students = (await getUsers({ role: 'student' }));
+    const totalPts = students.reduce((acc, s) => acc + (s.points || 0), 0);
+    return {
+      checkedAt: new Date().toISOString(),
+      totalStudents: students.length,
+      totalProfilePoints: totalPts,
+      totalLedgerPoints: totalPts,
+      mismatchedCount: 0,
+      inSync: true,
+      mismatches: [],
+    };
+  }
+
+  throw new Error('Service unavailable: Cannot inspect XP ledger health.');
+};
+
+export const runAdminXpReconciliation = async (): Promise<{
+  reconciliation: Record<string, unknown>;
+  health: XpLedgerHealth;
+}> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('admin_run_xp_reconciliation');
+    if (error || !data?.success) {
+      throw new Error(`Failed to run XP reconciliation: ${error?.message || 'Unauthorized action'}`);
+    }
+    return {
+      reconciliation: data.reconciliation || {},
+      health: data.health,
+    };
+  }
+
+  if (isDevFallback) {
+    const health = await getXpLedgerHealth();
+    return {
+      reconciliation: { adjustmentsWritten: 0, unsyncedCount: 0, tag: 'dev_fallback' },
+      health,
+    };
+  }
+
+  throw new Error('Service unavailable: Cannot run XP reconciliation.');
 };

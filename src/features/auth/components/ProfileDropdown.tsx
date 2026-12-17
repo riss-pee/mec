@@ -27,7 +27,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
   onNavigateClassroom,
   onOpenStoragePreferences,
 }) => {
-  const { user, isAuthenticated, isGuest, isTeacher, signOut, openAuthModal, setIsProfileModalOpen } = useAuth();
+  const { user, isAuthenticated, isGuest, isTeacher, signOut, signOutAllDevices, openAuthModal, setIsProfileModalOpen } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
 
   if (!user) {
@@ -177,7 +177,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
                   </button>
                 )}
 
-                <div className="pt-1.5 border-t border-black/10">
+                <div className="pt-1.5 border-t border-black/10 space-y-1">
                   <button
                     onClick={() => {
                       setIsOpen(false);
@@ -188,6 +188,19 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
                     <LogOut className="w-4 h-4 stroke-[2.2]" />
                     <span>Sign Out</span>
                   </button>
+
+                  {isAuthenticated && (
+                    <button
+                      onClick={() => {
+                        setIsOpen(false);
+                        signOutAllDevices();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-rose-200/70 text-rose-900 text-[11px] transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 stroke-[2.2]" />
+                      <span>Sign Out All Devices</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </motion.div>
