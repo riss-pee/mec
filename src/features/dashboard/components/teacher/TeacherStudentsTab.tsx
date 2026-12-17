@@ -22,23 +22,21 @@ import { useAuth } from '../../../auth/AuthContext';
 import { UserProfile, CreateStudentRequest, GeneratedStudentCredentials } from '../../../auth/types';
 import {
   getStudentsByTeacher,
+  getTeacherClassrooms,
+  ClassroomOption,
   createStudentAccount,
   resetStudentCredentials,
   getStoredUsers,
   saveUsers,
+  isDevFallback,
 } from '../../../auth/services/authService';
 import { AVATAR_LIBRARY, AVATAR_CATEGORIES, getAvatarById } from '../../../../data/avatarLibrary';
 import { toast } from 'sonner';
 
-const CLASSROOM_OPTIONS = [
-  { id: 'cls-6a', name: 'Class 6-A — Fractions & Decimals', grade: 'Class 6' },
-  { id: 'cls-6b', name: 'Class 6-B — Geometry & Symmetry', grade: 'Class 6' },
-  { id: 'cls-7a', name: 'Class 7-A — Ray Tracing & Optics', grade: 'Class 7' },
-];
-
 export const TeacherStudentsTab: React.FC = () => {
   const { user } = useAuth();
   const [students, setStudents] = useState<UserProfile[]>([]);
+  const [classrooms, setClassrooms] = useState<ClassroomOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClassFilter, setSelectedClassFilter] = useState('all');
@@ -48,7 +46,7 @@ export const TeacherStudentsTab: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formDisplayName, setFormDisplayName] = useState('');
   const [formUsername, setFormUsername] = useState('');
-  const [formClassroomId, setFormClassroomId] = useState(CLASSROOM_OPTIONS[0].id);
+  const [formClassroomId, setFormClassroomId] = useState('');
   const [formRollNumber, setFormRollNumber] = useState('');
   const [selectedAvatarId, setSelectedAvatarId] = useState('avatar-astro-rocket');
 
@@ -66,10 +64,23 @@ export const TeacherStudentsTab: React.FC = () => {
   const loadStudents = async () => {
     setIsLoading(true);
     try {
-      const list = await getStudentsByTeacher(user?.id || 'teacher-01');
+      const teacherId = user?.id || (isDevFallback ? 'teacher-01' : '');
+      if (!teacherId) {
+        setStudents([]);
+        setClassrooms([]);
+        return;
+      }
+      const [list, classList] = await Promise.all([
+        getStudentsByTeacher(teacherId),
+        getTeacherClassrooms(teacherId).catch(() => []),
+      ]);
       setStudents(list);
-    } catch {
-      toast.error('Failed to load students roster.');
+      setClassrooms(classList);
+      if (classList.length > 0 && !formClassroomId) {
+        setFormClassroomId(classList[0].id);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to load students roster.');
     } finally {
       setIsLoading(false);
     }
@@ -108,15 +119,15 @@ export const TeacherStudentsTab: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const targetClass = CLASSROOM_OPTIONS.find((c) => c.id === formClassroomId) || CLASSROOM_OPTIONS[0];
+      const targetClass = classrooms.find((c) => c.id === formClassroomId) || classrooms[0];
       const avatarObj = getAvatarById(selectedAvatarId);
 
       const req: CreateStudentRequest = {
         displayName: formDisplayName.trim(),
         username: formUsername.trim().toLowerCase(),
-        classroomId: targetClass.id,
-        classroomName: targetClass.name,
-        grade: targetClass.grade,
+        classroomId: targetClass?.id || '',
+        classroomName: targetClass?.name || 'General Classroom',
+        grade: targetClass?.grade || 'Class 6',
         rollNumber: formRollNumber.trim() || undefined,
         avatar: avatarObj.emoji,
         avatarId: avatarObj.id,
@@ -155,6 +166,10 @@ export const TeacherStudentsTab: React.FC = () => {
   };
 
   const handleToggleStatus = (student: UserProfile) => {
+    if (!isDevFallback) {
+      toast.info('Account status updates require an administrator in production.');
+      return;
+    }
     const nextStatus = student.status === 'suspended' ? 'active' : 'suspended';
     const allUsers = getStoredUsers();
     const idx = allUsers.findIndex((u) => u.id === student.id);
@@ -237,7 +252,7 @@ export const TeacherStudentsTab: React.FC = () => {
               className="px-3 py-2 bg-white border-2 border-black rounded-lg text-xs font-mono font-bold focus:outline-hidden cursor-pointer shadow-[2px_2px_0px_#000]"
             >
               <option value="all">All Classrooms ({students.length})</option>
-              {CLASSROOM_OPTIONS.map((c) => (
+              {classrooms.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -324,7 +339,7 @@ export const TeacherStudentsTab: React.FC = () => {
                   <div className="space-y-1.5 text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-black/15 mb-4">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Class:</span>
-                      <strong className="text-black truncate max-w-[170px]">{stu.classroomName || 'Class 6-A'}</strong>
+                      <strong className="text-black truncate max-w-[170px]">{stu.classroomName || stu.grade || 'Unassigned'}</strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Mastery Points:</span>
@@ -368,17 +383,19 @@ export const TeacherStudentsTab: React.FC = () => {
                     <span>Slip</span>
                   </button>
 
-                  <button
-                    onClick={() => handleToggleStatus(stu)}
-                    className={`py-1.5 px-2.5 border border-black rounded font-bold text-[10px] flex items-center justify-center cursor-pointer transition-colors ${
-                      isSuspended
-                        ? 'bg-emerald-200 hover:bg-emerald-300 text-emerald-900'
-                        : 'bg-rose-100 hover:bg-rose-200 text-rose-800'
-                    }`}
-                    title={isSuspended ? 'Activate Account' : 'Suspend Account'}
-                  >
-                    {isSuspended ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
-                  </button>
+                  {isDevFallback && (
+                    <button
+                      onClick={() => handleToggleStatus(stu)}
+                      className={`py-1.5 px-2.5 border border-black rounded font-bold text-[10px] flex items-center justify-center cursor-pointer transition-colors ${
+                        isSuspended
+                          ? 'bg-emerald-200 hover:bg-emerald-300 text-emerald-900'
+                          : 'bg-rose-100 hover:bg-rose-200 text-rose-800'
+                      }`}
+                      title={isSuspended ? 'Activate Account' : 'Suspend Account'}
+                    >
+                      {isSuspended ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                    </button>
+                  )}
                 </div>
               </motion.div>
             );
@@ -463,11 +480,15 @@ export const TeacherStudentsTab: React.FC = () => {
                     onChange={(e) => setFormClassroomId(e.target.value)}
                     className="w-full px-3 py-2.5 bg-white border-2 border-black rounded-lg text-xs font-mono font-bold focus:outline-hidden cursor-pointer shadow-[2px_2px_0px_#000]"
                   >
-                    {CLASSROOM_OPTIONS.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {classrooms.length === 0 ? (
+                      <option value="">General Classroom (Unassigned)</option>
+                    ) : (
+                      classrooms.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 

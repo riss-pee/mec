@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   X,
   CheckCircle2,
+  Award,
 } from 'lucide-react';
 import { AdminUserItem, UserAccountStatus } from '../../types';
 import { UserRole } from '../../../auth/types';
@@ -26,6 +27,7 @@ interface UserManagementTabProps {
   users: AdminUserItem[];
   onUpdateStatus: (userId: string, status: UserAccountStatus, reason: string) => Promise<void>;
   onUpdateRole: (userId: string, role: UserRole, reason: string) => Promise<void>;
+  onAdjustXp: (studentId: string, delta: number, reason: string) => Promise<void>;
   onDeleteUser: (userId: string) => Promise<void>;
 }
 
@@ -33,6 +35,7 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
   users,
   onUpdateStatus,
   onUpdateRole,
+  onAdjustXp,
   onDeleteUser,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,8 +46,9 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
 
   // Selected user for inspection / actions modal
   const [selectedUser, setSelectedUser] = useState<AdminUserItem | null>(null);
-  const [modalMode, setModalMode] = useState<'view' | 'role' | 'suspend' | 'delete' | null>(null);
+  const [modalMode, setModalMode] = useState<'view' | 'role' | 'suspend' | 'xp' | 'delete' | null>(null);
   const [actionReason, setActionReason] = useState('');
+  const [xpDeltaInput, setXpDeltaInput] = useState('50');
   const [selectedNewRole, setSelectedNewRole] = useState<UserRole>('student');
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -64,10 +68,11 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
   const paginatedUsers = filteredUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-  const handleOpenModal = (user: AdminUserItem, mode: 'view' | 'role' | 'suspend' | 'delete') => {
+  const handleOpenModal = (user: AdminUserItem, mode: 'view' | 'role' | 'suspend' | 'xp' | 'delete') => {
     setSelectedUser(user);
     setModalMode(mode);
     setActionReason('');
+    setXpDeltaInput('50');
     setSelectedNewRole(user.role);
   };
 
@@ -86,8 +91,8 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
       await onUpdateStatus(selectedUser.id, nextStatus, actionReason || 'Status toggled by administrator');
       toast.success(`Account status updated for ${selectedUser.displayName}`);
       handleCloseModal();
-    } catch {
-      toast.error('Failed to update user status.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update user status.');
     } finally {
       setIsProcessing(false);
     }
@@ -100,8 +105,31 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
       await onUpdateRole(selectedUser.id, selectedNewRole, actionReason || 'Role updated by platform administrator');
       toast.success(`Role changed to ${selectedNewRole} for ${selectedUser.displayName}`);
       handleCloseModal();
-    } catch {
-      toast.error('Failed to change user role.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to change user role.');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const executeXpAdjustment = async () => {
+    if (!selectedUser) return;
+    const parsedDelta = Number(xpDeltaInput);
+    if (!Number.isInteger(parsedDelta) || parsedDelta === 0 || parsedDelta < -500 || parsedDelta > 200) {
+      toast.error('XP adjustment must be a whole number between -500 and +200 (non-zero).');
+      return;
+    }
+    if (!actionReason.trim()) {
+      toast.error('Please enter an administrative reason for adjusting XP.');
+      return;
+    }
+    setIsProcessing(true);
+    try {
+      await onAdjustXp(selectedUser.id, parsedDelta, actionReason.trim());
+      toast.success(`XP adjusted (${parsedDelta > 0 ? '+' : ''}${parsedDelta}) for ${selectedUser.displayName}`);
+      handleCloseModal();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to adjust student XP.');
     } finally {
       setIsProcessing(false);
     }
@@ -114,8 +142,8 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
       await onDeleteUser(selectedUser.id);
       toast.success(`Account ${selectedUser.displayName} scrubbed permanently.`);
       handleCloseModal();
-    } catch {
-      toast.error('Failed to delete user.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to delete user.');
     } finally {
       setIsProcessing(false);
     }
@@ -290,6 +318,16 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
 
+                        {u.role === 'student' && (
+                          <button
+                            onClick={() => handleOpenModal(u, 'xp')}
+                            title="Adjust Student XP (Audited)"
+                            className="p-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer"
+                          >
+                            <Award className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
                         <button
                           onClick={() => handleOpenModal(u, 'suspend')}
                           title={u.status === 'active' ? 'Suspend Account' : 'Reactivate Account'}
@@ -351,6 +389,7 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
               <span className="font-bold uppercase tracking-wider text-slate-300 text-[11px]">
                 {modalMode === 'view' && 'User Profile Intelligence'}
                 {modalMode === 'role' && 'Update Authorized User Role'}
+                {modalMode === 'xp' && 'Adjust Student XP (Ledger-Audited)'}
                 {modalMode === 'suspend' && (selectedUser.status === 'active' ? 'Suspend Account' : 'Reactivate Account')}
                 {modalMode === 'delete' && 'Scrub User Account Permanently'}
               </span>
@@ -456,6 +495,70 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
                     className="px-4 py-2 bg-[#38BDF8] hover:bg-cyan-400 text-black font-bold rounded-lg border border-black shadow-[2px_2px_0px_#000]"
                   >
                     {isProcessing ? 'Updating...' : 'Confirm Role Change'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* XP Adjustment Mode */}
+            {modalMode === 'xp' && (
+              <div className="space-y-4">
+                <p className="text-slate-300">
+                  Issue an audited ledger adjustment for <strong>{selectedUser.displayName}</strong>. Negative adjustments are zero-floored atomically by the database.
+                </p>
+
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="p-2.5 bg-[#0E131F] rounded-lg border border-slate-800">
+                    <span className="text-slate-500 block uppercase">Current XP</span>
+                    <strong className="text-white">{selectedUser.points.toLocaleString()} XP</strong>
+                  </div>
+                  <div className="p-2.5 bg-[#0E131F] rounded-lg border border-slate-800">
+                    <span className="text-slate-500 block uppercase">Projected Balance</span>
+                    <strong className="text-[#FFD166]">
+                      {Math.max(0, selectedUser.points + (Number.isInteger(Number(xpDeltaInput)) ? Number(xpDeltaInput) : 0)).toLocaleString()} XP
+                    </strong>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1.5 uppercase text-[10px]">
+                    XP Delta (-500 to +200):
+                  </label>
+                  <input
+                    type="number"
+                    min={-500}
+                    max={200}
+                    step={1}
+                    value={xpDeltaInput}
+                    onChange={(e) => setXpDeltaInput(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0E131F] border border-slate-700 rounded-lg text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1.5 uppercase text-[10px]">
+                    Audit Reason (Required):
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Manual Olympiad bonus or duplicate replay correction"
+                    value={actionReason}
+                    onChange={(e) => setActionReason(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0E131F] border border-slate-700 rounded-lg text-white placeholder:text-slate-600"
+                  />
+                </div>
+
+                <div className="pt-2 flex justify-end gap-2">
+                  <button onClick={handleCloseModal} className="px-3.5 py-2 bg-slate-800 text-slate-300 rounded-lg font-bold">
+                    Cancel
+                  </button>
+                  <button
+                    onClick={executeXpAdjustment}
+                    disabled={isProcessing}
+                    className="px-4 py-2 bg-[#FFD166] hover:bg-[#ffc947] text-black font-bold rounded-lg border border-black shadow-[2px_2px_0px_#000]"
+                  >
+                    {isProcessing ? 'Recording...' : 'Apply Audited Adjustment'}
                   </button>
                 </div>
               </div>

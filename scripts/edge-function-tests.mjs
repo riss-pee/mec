@@ -133,6 +133,7 @@ async function main() {
     const authSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/auth/services/authService.ts'), 'utf8');
     const adminSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/admin/services/adminService.ts'), 'utf8');
     assert(!/\.from\('profiles'\)\s*\.\s*select\(\s*'\*'/.test(authSrc), 'authService must not use .select("*") on profiles');
+    assert(!authSrc.includes('classroom_name'), 'authService must not select non-existent profiles.classroom_name column');
     assert(!/\.from\('profiles'\)\s*\.\s*select\(\s*'\*'/.test(adminSrc), 'adminService must not use .select("*") on profiles');
     assert(authSrc.includes("supabase.rpc('admin_review_teacher_application'"), 'reviewTeacherApplication must call atomic RPC');
   });

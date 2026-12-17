@@ -20,9 +20,11 @@ import {
 import { useAuth } from '../../auth/AuthContext';
 import { 
   getActiveSession, 
+  getMyActiveSessions,
+  getActiveCloudTeamId,
   joinSessionWithCode, 
-  updateSessionStatus, 
-  subscribeToClassroomEvents 
+  subscribeToClassroomEvents,
+  isDevFallback,
 } from '../services/classroomService';
 import { ClassroomSession, TeamId } from '../types';
 import { toast } from 'sonner';
@@ -40,18 +42,40 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
 }) => {
   const { user } = useAuth();
   const [session, setSession] = useState<ClassroomSession | null>(getActiveSession());
-  const [inputCode, setInputCode] = useState('ZIRNA-4821');
+  const [inputCode, setInputCode] = useState(isDevFallback ? 'ZIRNA-4821' : '');
   const [nickname, setNickname] = useState(user?.displayName || '');
   const [selectedTeam, setSelectedTeam] = useState<TeamId>('alpha');
   const [isJoined, setIsJoined] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = subscribeToClassroomEvents((updated) => {
-      setSession(updated);
-    });
+    let active = true;
+    if (user?.id) {
+      getMyActiveSessions()
+        .then((sessions) => {
+          if (!active || sessions.length === 0) return;
+          const latest = sessions[0];
+          setSession(latest);
+          if (!isDevFallback) {
+            setIsJoined(true);
+          }
+        })
+        .catch(() => {
+          // Ignore discovery errors when user has no active session
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    const channelTarget = session?.id;
+    const unsubscribe = channelTarget
+      ? subscribeToClassroomEvents(channelTarget, (updated) => setSession(updated))
+      : subscribeToClassroomEvents((updated) => setSession(updated));
     return unsubscribe;
-  }, []);
+  }, [session?.id]);
 
   const handleJoinSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,15 +84,17 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
       return;
     }
     try {
+      const targetName = nickname.trim() || user?.displayName || 'Student';
       const updated = await joinSessionWithCode(inputCode, {
-        displayName: nickname.trim() || user?.displayName || 'Student',
+        displayName: targetName,
         avatar: user?.avatar || '🚀',
         teamId: selectedTeam,
       });
+      const serverTeamId = getActiveCloudTeamId();
       const assignedPart = updated.participants.find(
-        (p) => p.displayName === (nickname.trim() || user?.displayName || 'Student')
+        (p) => p.displayName === targetName
       );
-      const assignedTeam = assignedPart?.teamId || selectedTeam;
+      const assignedTeam = serverTeamId || assignedPart?.teamId || selectedTeam;
       setSelectedTeam(assignedTeam);
       setSession(updated);
       setIsJoined(true);
@@ -205,7 +231,7 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
                     {session.code}
                   </div>
                   <div className="text-[11px] font-mono font-bold text-emerald-700">
-                    Connected as: {nickname || user?.displayName || 'Player'}
+                    Connected as: {nickname || user?.displayName || 'Player'} • Host: {session.hostName}
                   </div>
                 </div>
                 <button
@@ -344,7 +370,7 @@ export const ClassroomArenaView: React.FC<ClassroomArenaViewProps> = ({
                   {session.moduleName}: Team Challenge Mode
                 </h3>
                 <p className="text-xs text-slate-600 font-mono mt-1">
-                  Students on all devices contribute answers. Results dynamically feed into classroom scoreboards.
+                  Hosted by <strong>{session.hostName}</strong> • Students on all devices contribute answers. Results dynamically feed into classroom scoreboards.
                 </p>
               </div>
 

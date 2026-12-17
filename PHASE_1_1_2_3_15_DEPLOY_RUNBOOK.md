@@ -51,3 +51,9 @@ Confirm Edge Function secrets are set (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUP
 - Teacher account provisioning via `teacher-provision-student` returns temporary credentials and creates both `auth.users` and `public.profiles` + `student_credentials`.
 - Public teacher application (`submit_teacher_application`) deduplicates duplicate pending requests and rejects mismatched authenticated caller emails.
 - Admin review (`admin_review_teacher_application`) enforces email confirmation and rejects unauthenticated student-account promotion.
+
+### 6. Optional Merge-Time Repository Archive Pruning
+Historical audit packages (`PHASE_1_*_REVIEW_PACKAGE.zip`), phase `.patch` snapshots, phase report markdown files, and raw `logs/` directories are preserved on `audit/phase-1` for audit traceability. When preparing a clean release merge into `ver`:
+1. Preview removable audit artifacts: `node scripts/prune-audit-archives.mjs`
+2. Prune them on the release merge branch: `node scripts/prune-audit-archives.mjs --apply`
+3. Keep `supabase/migrations/`, `supabase/functions/`, `src/`, `scripts/`, `e2e/`, `.github/workflows/`, and `.security-audit/threat-model.md`.

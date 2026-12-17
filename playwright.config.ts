@@ -18,10 +18,12 @@ export default defineConfig({
     viewport: { width: 1280, height: 720 },
   },
   webServer: {
-    command: 'npm run dev',
+    command: 'node ./node_modules/vite/bin/vite.js --port=3000 --host=127.0.0.1',
     url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: Boolean(process.env.PW_EXTERNAL_SERVER || !process.env.CI),
     timeout: 30000,
+    stdout: 'ignore',
+    stderr: 'ignore',
   },
   projects: [
     {

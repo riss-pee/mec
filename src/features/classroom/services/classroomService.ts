@@ -13,6 +13,7 @@ let activeCloudSessionId: string | null = null;
 let activeCloudTeamId: TeamId | null = null;
 
 export const getActiveCloudSessionId = (): string | null => activeCloudSessionId;
+export const getActiveCloudTeamId = (): TeamId | null => activeCloudTeamId;
 
 const DEV_PROBLEM_ANSWERS: Record<string, { answer: string; points: number }> = {
   'fraction-team-1': { answer: '4:1', points: 100 },
@@ -129,7 +130,26 @@ export const subscribeToClassroomEvents = (
 export const getAuthoritativeSession = async (sessionCodeOrId: string): Promise<ClassroomSession | null> => {
   if (isSupabaseConfigured && supabase) {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionCodeOrId);
-    let query = supabase.from('classroom_sessions').select('*');
+    let query = supabase
+      .from('classroom_sessions')
+      .select(`
+        id,
+        code,
+        title,
+        host_id,
+        module_id,
+        module_name,
+        mode,
+        difficulty,
+        status,
+        duration_minutes,
+        challenge_goal_target,
+        challenge_goal_progress,
+        created_at,
+        host:host_id (
+          display_name
+        )
+      `);
 
     if (isUuid) {
       query = query.eq('id', sessionCodeOrId);
@@ -143,13 +163,13 @@ export const getAuthoritativeSession = async (sessionCodeOrId: string): Promise<
     // Load teams
     const { data: teamsData } = await supabase
       .from('teams')
-      .select('*')
+      .select('team_id, name, color, score, accuracy, completed_challenges')
       .eq('session_id', sessionRow.id);
 
     // Load participants
     const { data: partsData } = await supabase
       .from('session_participants')
-      .select('*')
+      .select('id, display_name, avatar, team_id, is_ready, individual_score, answers_submitted, accuracy_pct, joined_at')
       .eq('session_id', sessionRow.id);
 
     const teamsMap: any = {
@@ -192,12 +212,17 @@ export const getAuthoritativeSession = async (sessionCodeOrId: string): Promise<
       };
     });
 
+    const hostRel = (sessionRow as { host?: { display_name?: string } | Array<{ display_name?: string }> | null }).host;
+    const resolvedHostName = Array.isArray(hostRel)
+      ? hostRel[0]?.display_name
+      : hostRel?.display_name;
+
     const fullSession: ClassroomSession = {
       id: sessionRow.id,
       code: sessionRow.code,
       title: sessionRow.title,
       hostId: sessionRow.host_id,
-      hostName: 'Teacher (Host)',
+      hostName: resolvedHostName || 'Classroom Educator',
       moduleId: sessionRow.module_id,
       moduleName: sessionRow.module_name,
       mode: sessionRow.mode,
@@ -215,6 +240,78 @@ export const getAuthoritativeSession = async (sessionCodeOrId: string): Promise<
   }
 
   return null;
+};
+
+/**
+ * Discovers active or lobby classroom sessions visible to the current signed-in user
+ * (hosted by or joined by the current user under RLS).
+ */
+export const getMyActiveSessions = async (): Promise<ClassroomSession[]> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data: rows, error } = await supabase
+      .from('classroom_sessions')
+      .select('id')
+      .in('status', ['lobby', 'active'])
+      .order('created_at', { ascending: false })
+      .limit(5);
+
+    if (error || !rows || rows.length === 0) return [];
+
+    const hydrated = await Promise.all(rows.map((r) => getAuthoritativeSession(r.id)));
+    return hydrated.filter((s): s is ClassroomSession => s !== null);
+  }
+
+  if (isDevFallback) {
+    const devSession = getActiveSession();
+    return devSession && (devSession.status === 'lobby' || devSession.status === 'active') ? [devSession] : [];
+  }
+
+  return [];
+};
+
+/**
+ * Host teacher override for live session team assignment via teacher_assign_participant_team RPC.
+ */
+export const teacherAssignParticipantTeam = async (
+  sessionId: string,
+  participantId: string,
+  teamId: TeamId
+): Promise<ClassroomSession> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data: success, error } = await supabase.rpc('teacher_assign_participant_team', {
+      p_session_id: sessionId,
+      p_participant_id: participantId,
+      p_team_id: teamId,
+    });
+
+    if (error || !success) {
+      throw new Error(`Failed to reassign participant team: ${error?.message || 'Unauthorized action'}`);
+    }
+
+    const refreshed = await getAuthoritativeSession(sessionId);
+    if (!refreshed) {
+      throw new Error('Team updated, but authoritative session refresh failed.');
+    }
+    broadcastSessionUpdate(refreshed);
+    return refreshed;
+  }
+
+  if (isDevFallback) {
+    const current = getActiveSession();
+    if (!current || current.id !== sessionId) {
+      throw new Error('No active session matches this ID.');
+    }
+    current.participants = current.participants.map((p) =>
+      p.id === participantId ? { ...p, teamId } : p
+    );
+    (Object.keys(current.teams) as TeamId[]).forEach((k) => {
+      current.teams[k].membersCount = current.participants.filter((p) => p.teamId === k).length;
+    });
+    broadcastSessionUpdate(current);
+    return current;
+  }
+
+  throw new Error('Service unavailable: Cannot reassign team.');
 };
 
 /**

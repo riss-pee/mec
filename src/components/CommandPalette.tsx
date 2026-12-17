@@ -17,12 +17,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState('');
 
   useEffect(() => {
+    if (isOpen) {
+      setQuery('');
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (isOpen) onClose();
-        else setQuery('');
-      }
       if (e.key === 'Escape' && isOpen) {
         onClose();
       }

@@ -361,6 +361,10 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
                     await adminService.updateUserRole(id, role, reason);
                     loadPlatformData();
                   }}
+                  onAdjustXp={async (id, delta, reason) => {
+                    await adminService.adjustStudentXp(id, delta, reason);
+                    loadPlatformData();
+                  }}
                   onDeleteUser={async (id) => {
                     await adminService.deleteUserAccount(id);
                     loadPlatformData();

@@ -263,7 +263,7 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
 
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
-        .select('id, email, username, display_name, nickname, role, status, avatar, avatar_id, school_name, grade, roll_number, classroom_id, classroom_name, teacher_id, streak_days, longest_streak, points, total_learning_minutes, created_at, is_first_login')
+        .select('id, email, username, display_name, nickname, role, status, avatar, avatar_id, school_name, grade, roll_number, classroom_id, teacher_id, streak_days, longest_streak, points, total_learning_minutes, created_at, is_first_login')
         .eq('id', user.id)
         .single();
 
@@ -290,6 +290,16 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
         }
       }
 
+      let resolvedClassroomName: string | undefined;
+      if (profile.classroom_id) {
+        const { data: clsData } = await supabase
+          .from('classrooms')
+          .select('name')
+          .eq('id', profile.classroom_id)
+          .maybeSingle();
+        resolvedClassroomName = clsData?.name;
+      }
+
       const loadedProfile: UserProfile = {
         id: profile.id,
         email: user.email || '',
@@ -304,7 +314,7 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
         grade: profile.grade,
         rollNumber: profile.roll_number,
         classroomId: profile.classroom_id,
-        classroomName: profile.classroom_name,
+        classroomName: resolvedClassroomName,
         teacherId: profile.teacher_id,
         streakDays: profile.streak_days || 1,
         longestStreak: profile.longest_streak || 1,
@@ -552,16 +562,68 @@ export const createStudentAccount = async (
   throw new Error('Service unavailable: Unable to provision student account.');
 };
 
+export interface ClassroomOption {
+  id: string;
+  name: string;
+  grade: string;
+  schoolName?: string;
+}
+
+export const getTeacherClassrooms = async (teacherId: string): Promise<ClassroomOption[]> => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('classrooms')
+      .select('id, name, grade, school_name')
+      .eq('teacher_id', teacherId)
+      .order('name', { ascending: true });
+
+    if (error) {
+      throw new Error(`Failed to load classrooms: ${error.message}`);
+    }
+
+    return (data || []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      grade: c.grade || 'Class 6',
+      schoolName: c.school_name || undefined,
+    }));
+  }
+
+  if (isDevFallback) {
+    return [
+      { id: 'cls-6a', name: 'Class 6-A — Fractions & Decimals', grade: 'Class 6', schoolName: 'Govt. Mizo High School, Aizawl' },
+      { id: 'cls-6b', name: 'Class 6-B — Geometry & Symmetry', grade: 'Class 6', schoolName: 'Govt. Mizo High School, Aizawl' },
+      { id: 'cls-7a', name: 'Class 7-A — Ray Tracing & Optics', grade: 'Class 7', schoolName: 'Govt. Mizo High School, Aizawl' },
+    ];
+  }
+
+  throw new Error('Service unavailable: Cannot load classrooms.');
+};
+
 export const getStudentsByTeacher = async (teacherId: string): Promise<UserProfile[]> => {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, email, username, display_name, nickname, role, status, avatar, avatar_id, school_name, grade, roll_number, classroom_id, classroom_name, teacher_id, streak_days, longest_streak, points, total_learning_minutes, created_at')
+      .select('id, email, username, display_name, nickname, role, status, avatar, avatar_id, school_name, grade, roll_number, classroom_id, teacher_id, streak_days, longest_streak, points, total_learning_minutes, created_at')
       .eq('role', 'student')
       .eq('teacher_id', teacherId);
 
     if (error) {
       throw new Error(`Failed to load student roster: ${error.message}`);
+    }
+
+    const classroomIds = Array.from(
+      new Set((data || []).map((p) => p.classroom_id).filter((id): id is string => Boolean(id)))
+    );
+    const classroomNames = new Map<string, string>();
+    if (classroomIds.length > 0) {
+      const { data: clsRows } = await supabase
+        .from('classrooms')
+        .select('id, name')
+        .in('id', classroomIds);
+      for (const cls of clsRows || []) {
+        classroomNames.set(cls.id, cls.name);
+      }
     }
 
     return (data || []).map((p) => sanitizeProfile({
@@ -578,7 +640,7 @@ export const getStudentsByTeacher = async (teacherId: string): Promise<UserProfi
       grade: p.grade,
       rollNumber: p.roll_number,
       classroomId: p.classroom_id,
-      classroomName: p.classroom_name,
+      classroomName: p.classroom_id ? classroomNames.get(p.classroom_id) : undefined,
       teacherId: p.teacher_id,
       streakDays: p.streak_days || 1,
       longestStreak: p.longest_streak || 1,
@@ -1001,7 +1063,7 @@ export const signOutUser = async (): Promise<void> => {
   localStorage.removeItem(LOCAL_STORAGE_USER_KEY);
 };
 
-// 7. CLASSROOM TEAM MANAGEMENT
+// 7. CLASSROOM TEAM MANAGEMENT (Dev offline sandbox only; production uses live session team RPCs)
 export const getStoredTeams = (): ClassroomTeam[] => {
   if (isDevFallback) {
     try {
@@ -1015,7 +1077,9 @@ export const getStoredTeams = (): ClassroomTeam[] => {
 };
 
 export const saveStoredTeams = (teams: ClassroomTeam[]): void => {
-  if (!isDevFallback) return;
+  if (!isDevFallback) {
+    throw new Error('Offline team storage is disabled in connected mode. Manage squads inside a live classroom session.');
+  }
   try {
     localStorage.setItem(LOCAL_STORAGE_TEAMS_KEY, JSON.stringify(teams));
   } catch {
@@ -1024,6 +1088,9 @@ export const saveStoredTeams = (teams: ClassroomTeam[]): void => {
 };
 
 export const createTeam = (name: string, classroomId: string, color?: string): ClassroomTeam => {
+  if (!isDevFallback) {
+    throw new Error('Offline team creation is disabled in connected mode. Start a live session to assign Alpha–Delta squads.');
+  }
   const teams = getStoredTeams();
   const colors = ['#FFD166', '#06D6A0', '#38BDF8', '#C4B5FD', '#F472B6'];
   const newTeam: ClassroomTeam = {
@@ -1041,11 +1108,17 @@ export const createTeam = (name: string, classroomId: string, color?: string): C
 };
 
 export const deleteTeam = (teamId: string): void => {
+  if (!isDevFallback) {
+    throw new Error('Offline team deletion is disabled in connected mode.');
+  }
   const teams = getStoredTeams().filter((t) => t.id !== teamId);
   saveStoredTeams(teams);
 };
 
 export const moveStudentToTeam = (studentId: string, targetTeamId: string): void => {
+  if (!isDevFallback) {
+    throw new Error('Offline team assignment is disabled in connected mode. Use live session squad reassignment.');
+  }
   const teams = getStoredTeams();
   teams.forEach((t) => {
     t.studentIds = t.studentIds.filter((id) => id !== studentId);
@@ -1060,6 +1133,9 @@ export const moveStudentToTeam = (studentId: string, targetTeamId: string): void
 };
 
 export const removeStudentFromTeam = (studentId: string, teamId: string): void => {
+  if (!isDevFallback) {
+    throw new Error('Offline team removal is disabled in connected mode.');
+  }
   const teams = getStoredTeams();
   const team = teams.find((t) => t.id === teamId);
   if (team) {

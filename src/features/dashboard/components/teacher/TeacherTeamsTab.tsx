@@ -23,15 +23,14 @@ import {
   moveStudentToTeam,
   removeStudentFromTeam,
   getStudentsByTeacher,
+  getTeacherClassrooms,
+  ClassroomOption,
+  isDevFallback,
 } from '../../../auth/services/authService';
+import { teacherAssignParticipantTeam } from '../../../classroom/services/classroomService';
+import { ClassroomSession, TeamId } from '../../../classroom/types';
 import { getAvatarById } from '../../../../data/avatarLibrary';
 import { toast } from 'sonner';
-
-const CLASSROOM_OPTIONS = [
-  { id: 'cls-6a', name: 'Class 6-A — Fractions & Decimals' },
-  { id: 'cls-6b', name: 'Class 6-B — Geometry & Symmetry' },
-  { id: 'cls-7a', name: 'Class 7-A — Ray Tracing & Optics' },
-];
 
 const PRESET_COLORS = [
   { label: 'Amber', hex: '#FFD166' },
@@ -42,30 +41,53 @@ const PRESET_COLORS = [
   { label: 'Orange', hex: '#FB923C' },
 ];
 
-export const TeacherTeamsTab: React.FC = () => {
+interface TeacherTeamsTabProps {
+  session?: ClassroomSession | null;
+  onSessionChange?: (session: ClassroomSession) => void;
+}
+
+export const TeacherTeamsTab: React.FC<TeacherTeamsTabProps> = ({
+  session = null,
+  onSessionChange,
+}) => {
   const { user } = useAuth();
   const [teams, setTeams] = useState<ClassroomTeam[]>([]);
   const [students, setStudents] = useState<UserProfile[]>([]);
-  const [selectedClassId, setSelectedClassId] = useState('cls-6a');
+  const [classrooms, setClassrooms] = useState<ClassroomOption[]>([]);
+  const [selectedClassId, setSelectedClassId] = useState('');
+  const [reassigningId, setReassigningId] = useState<string | null>(null);
 
-  // Create Team Modal State
+  // Create Team Modal State (dev sandbox only)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
   const [selectedColor, setSelectedColor] = useState(PRESET_COLORS[0].hex);
 
   const refreshData = async () => {
-    const storedTeams = getStoredTeams();
-    setTeams(storedTeams);
+    const teacherId = user?.id || (isDevFallback ? 'teacher-01' : '');
+    if (isDevFallback) {
+      setTeams(getStoredTeams());
+    } else {
+      setTeams([]);
+    }
 
-    if (user?.id) {
-      const stuList = await getStudentsByTeacher(user.id);
-      setStudents(stuList);
+    if (teacherId) {
+      try {
+        const [stuList, clsList] = await Promise.all([
+          getStudentsByTeacher(teacherId),
+          getTeacherClassrooms(teacherId).catch(() => []),
+        ]);
+        setStudents(stuList);
+        setClassrooms(clsList);
+        setSelectedClassId((prev) => prev || clsList[0]?.id || '');
+      } catch (err: any) {
+        toast.error(err.message || 'Unable to load teacher classrooms and roster.');
+      }
     }
   };
 
   useEffect(() => {
     refreshData();
-  }, [user]);
+  }, [user?.id]);
 
   const handleCreateTeamSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,32 +95,61 @@ export const TeacherTeamsTab: React.FC = () => {
       toast.error('Please enter a team name');
       return;
     }
-
-    createTeam(newTeamName.trim(), selectedClassId, selectedColor);
-    refreshData();
-    setIsCreateModalOpen(false);
-    setNewTeamName('');
-    toast.success(`Team "${newTeamName.trim()}" created!`);
+    try {
+      createTeam(newTeamName.trim(), selectedClassId || classrooms[0]?.id || 'default', selectedColor);
+      refreshData();
+      setIsCreateModalOpen(false);
+      setNewTeamName('');
+      toast.success(`Team "${newTeamName.trim()}" created!`);
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to create offline team.');
+    }
   };
 
   const handleDeleteTeam = (teamId: string, teamName: string) => {
     if (confirm(`Are you sure you want to delete ${teamName}? Students will return to the unassigned pool.`)) {
-      deleteTeam(teamId);
-      refreshData();
-      toast.info(`Deleted ${teamName}`);
+      try {
+        deleteTeam(teamId);
+        refreshData();
+        toast.info(`Deleted ${teamName}`);
+      } catch (err: any) {
+        toast.error(err.message || 'Unable to delete offline team.');
+      }
     }
   };
 
   const handleMoveStudent = (studentId: string, targetTeamId: string) => {
-    moveStudentToTeam(studentId, targetTeamId);
-    refreshData();
-    toast.success('Student team assignment updated');
+    try {
+      moveStudentToTeam(studentId, targetTeamId);
+      refreshData();
+      toast.success('Student team assignment updated');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to move student.');
+    }
   };
 
   const handleRemoveStudent = (studentId: string, teamId: string, studentName: string) => {
-    removeStudentFromTeam(studentId, teamId);
-    refreshData();
-    toast.info(`Removed ${studentName} from team`);
+    try {
+      removeStudentFromTeam(studentId, teamId);
+      refreshData();
+      toast.info(`Removed ${studentName} from team`);
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to remove student from team.');
+    }
+  };
+
+  const handleReassignLiveParticipant = async (participantId: string, targetTeamId: TeamId) => {
+    if (!session) return;
+    setReassigningId(participantId);
+    try {
+      const updated = await teacherAssignParticipantTeam(session.id, participantId, targetTeamId);
+      onSessionChange?.(updated);
+      toast.success(`Moved participant to ${updated.teams[targetTeamId]?.name || targetTeamId.toUpperCase()}`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update live team assignment.');
+    } finally {
+      setReassigningId(null);
+    }
   };
 
   // Filter teams for selected classroom
@@ -136,55 +187,177 @@ export const TeacherTeamsTab: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <select
-              value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="px-3 py-2.5 bg-white border-2 border-black rounded-xl text-xs font-mono font-bold focus:outline-hidden cursor-pointer shadow-[2px_2px_0px_#000]"
-            >
-              {CLASSROOM_OPTIONS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            {classrooms.length > 0 && (
+              <select
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="px-3 py-2.5 bg-white border-2 border-black rounded-xl text-xs font-mono font-bold focus:outline-hidden cursor-pointer shadow-[2px_2px_0px_#000]"
+              >
+                {classrooms.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="retro-btn px-4 py-2.5 rounded-xl bg-[#FFD166] hover:bg-[#ffc947] text-black border-2 border-black font-mono font-black text-xs uppercase tracking-wider shadow-[2px_2px_0px_#000] cursor-pointer flex items-center gap-2 transition-all whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>+ Create Team</span>
-            </button>
+            {isDevFallback && (
+              <button
+                onClick={() => setIsCreateModalOpen(true)}
+                className="retro-btn px-4 py-2.5 rounded-xl bg-[#FFD166] hover:bg-[#ffc947] text-black border-2 border-black font-mono font-black text-xs uppercase tracking-wider shadow-[2px_2px_0px_#000] cursor-pointer flex items-center gap-2 transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Create Team</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Team Overview Stats */}
         <div className="pt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
           <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-            <div className="text-lg font-black text-black">{classTeams.length}</div>
-            <div className="text-[10px] uppercase font-bold text-slate-500">Active Teams</div>
+            <div className="text-lg font-black text-black">
+              {isDevFallback ? classTeams.length : (session ? 4 : 0)}
+            </div>
+            <div className="text-[10px] uppercase font-bold text-slate-500">
+              {isDevFallback ? 'Active Teams' : 'Live Session Squads'}
+            </div>
           </div>
           <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-            <div className="text-lg font-black text-purple-700">{assignedStudentIds.size}</div>
-            <div className="text-[10px] uppercase font-bold text-slate-500">Assigned Players</div>
+            <div className="text-lg font-black text-purple-700">
+              {isDevFallback ? assignedStudentIds.size : (session?.participants.length || 0)}
+            </div>
+            <div className="text-[10px] uppercase font-bold text-slate-500">
+              {isDevFallback ? 'Assigned Players' : 'Live Participants'}
+            </div>
           </div>
           <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-            <div className="text-lg font-black text-amber-600">{unassignedStudents.length}</div>
-            <div className="text-[10px] uppercase font-bold text-slate-500">Unassigned Pool</div>
+            <div className="text-lg font-black text-amber-600">
+              {isDevFallback ? unassignedStudents.length : students.length}
+            </div>
+            <div className="text-[10px] uppercase font-bold text-slate-500">
+              {isDevFallback ? 'Unassigned Pool' : 'Class Roster'}
+            </div>
           </div>
           <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
             <div className="text-lg font-black text-emerald-600">
-              {classTeams.length > 0
-                ? Math.round(classTeams.reduce((acc, t) => acc + (t.accuracy || 85), 0) / classTeams.length)
-                : 90}
-              %
+              {isDevFallback
+                ? (classTeams.length > 0
+                    ? `${Math.round(classTeams.reduce((acc, t) => acc + (t.accuracy ?? 0), 0) / classTeams.length)}%`
+                    : '—')
+                : (session
+                    ? `${Math.round((Object.values(session.teams).reduce((acc, t) => acc + t.accuracy, 0)) / 4)}%`
+                    : '—')}
             </div>
             <div className="text-[10px] uppercase font-bold text-slate-500">Avg Accuracy</div>
           </div>
         </div>
       </div>
 
-      {/* Teams Grid */}
+      {/* Production Authoritative Live Session Squads */}
+      {!isDevFallback && (
+        session ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {(Object.keys(session.teams) as TeamId[]).map((teamKey) => {
+              const liveTeam = session.teams[teamKey];
+              const liveMembers = session.participants.filter((p) => p.teamId === teamKey);
+              return (
+                <div
+                  key={teamKey}
+                  className="bg-[#FFFDF5] border-3 border-black brutal-shadow rounded-2xl overflow-hidden flex flex-col justify-between"
+                >
+                  <div>
+                    <div
+                      className="px-5 py-3 border-b-2 border-black flex items-center justify-between"
+                      style={{ backgroundColor: liveTeam.color }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded-full bg-black" />
+                        <h3 className="font-sans font-black text-base uppercase text-black">
+                          {liveTeam.name}
+                        </h3>
+                      </div>
+                      <span className="text-xs font-black text-black bg-white/80 border border-black px-2 py-0.5 rounded font-mono">
+                        {liveMembers.length} Members
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 p-3 bg-white border-b border-black/15 text-xs text-center">
+                      <div>
+                        <span className="text-[10px] text-slate-500 uppercase font-bold">Total Score</span>
+                        <div className="font-black text-base text-black">{liveTeam.score} pts</div>
+                      </div>
+                      <div className="border-l border-black/10">
+                        <span className="text-[10px] text-slate-500 uppercase font-bold">Accuracy</span>
+                        <div className="font-black text-base text-emerald-600">{liveTeam.accuracy}%</div>
+                      </div>
+                    </div>
+
+                    <div className="p-4 space-y-2">
+                      {liveMembers.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-500 italic bg-white border border-dashed border-black/20 rounded-xl">
+                          No students currently assigned to {liveTeam.name}.
+                        </div>
+                      ) : (
+                        liveMembers.map((member) => (
+                          <div
+                            key={member.id}
+                            className="p-2 bg-white border border-black rounded-lg shadow-[1px_1px_0px_#000] flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 truncate">
+                              <span className="text-base">{member.avatar}</span>
+                              <div className="truncate">
+                                <span className="font-black text-black truncate block">{member.displayName}</span>
+                                <span className="text-[10px] text-slate-500">
+                                  {member.individualScore} pts • {member.accuracyPct}% acc
+                                </span>
+                              </div>
+                            </div>
+                            <select
+                              disabled={reassigningId === member.id}
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  handleReassignLiveParticipant(member.id, e.target.value as TeamId);
+                                }
+                              }}
+                              value=""
+                              className="text-[10px] font-bold bg-slate-50 hover:bg-slate-100 border border-black rounded px-1.5 py-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <option value="" disabled>
+                                {reassigningId === member.id ? 'Saving...' : 'Move...'}
+                              </option>
+                              {(Object.keys(session.teams) as TeamId[])
+                                .filter((t) => t !== teamKey)
+                                .map((t) => (
+                                  <option key={t} value={t}>
+                                    To {session.teams[t].name}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bg-[#FFFDF5] border-3 border-black brutal-shadow rounded-2xl p-8 text-center space-y-2">
+            <h3 className="text-base font-black text-black uppercase font-sans">
+              No Active Live Classroom Session
+            </h3>
+            <p className="text-xs text-slate-600 max-w-xl mx-auto">
+              In connected classrooms, four authoritative squads (Alpha, Beta, Gamma, Delta) are created automatically when you generate a live session on the &ldquo;Live Classroom Sessions&rdquo; tab.
+            </p>
+          </div>
+        )
+      )}
+
+      {/* Offline Dev Sandbox Teams Grid */}
+      {isDevFallback && (
+      <>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {classTeams.map((team) => {
           const teamMembers = students.filter((s) => team.studentIds.includes(s.id));
@@ -367,9 +540,11 @@ export const TeacherTeamsTab: React.FC = () => {
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* ============================================================
-          MODAL: CREATE NEW TEAM
+          MODAL: CREATE NEW TEAM (Dev sandbox only)
           ============================================================ */}
       <AnimatePresence>
         {isCreateModalOpen && (

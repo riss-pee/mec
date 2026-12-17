@@ -24,7 +24,7 @@ test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
     await expect(fractionCards).toHaveCount(2);
 
     // Switch back to All Modules before searching
-    await page.getByRole('button', { name: /All Modules/i }).click();
+    await page.getByRole('button', { name: /All Modules/i }).first().click();
 
     // Search filter for optics
     const searchInput = page.getByPlaceholder('Search in modules...');
@@ -50,6 +50,7 @@ test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
 
   test('should toggle command palette and jump to module', async ({ page }) => {
     await page.goto('/');
+    await expect(page.locator('h1')).toBeVisible();
 
     // Open search launcher via keyboard shortcut Control+K
     await page.keyboard.press('Control+k');

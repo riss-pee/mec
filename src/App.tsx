@@ -7,22 +7,22 @@ import { CommandPalette } from './components/CommandPalette';
 import { MODULES_REGISTRY, ModuleInfo } from './data/modulesRegistry';
 import { LegalViewId } from './types/legal';
 
-// Legal & Governance Views
-import { PrivacyPolicyView } from './components/legal/PrivacyPolicyView';
-import { TermsOfServiceView } from './components/legal/TermsOfServiceView';
-import { RefundPolicyView } from './components/legal/RefundPolicyView';
-import { CookiePolicyView } from './components/legal/CookiePolicyView';
-import { AccessibilityStatementView } from './components/legal/AccessibilityStatementView';
-import { AboutView } from './components/legal/AboutView';
-import { ContactView } from './components/legal/ContactView';
-import { DataDeletionView } from './components/legal/DataDeletionView';
+// Legal & Governance Views (Lazy loaded to minimize initial Hub bundle)
+const PrivacyPolicyView = lazy(() => import('./components/legal/PrivacyPolicyView').then((m) => ({ default: m.PrivacyPolicyView })));
+const TermsOfServiceView = lazy(() => import('./components/legal/TermsOfServiceView').then((m) => ({ default: m.TermsOfServiceView })));
+const RefundPolicyView = lazy(() => import('./components/legal/RefundPolicyView').then((m) => ({ default: m.RefundPolicyView })));
+const CookiePolicyView = lazy(() => import('./components/legal/CookiePolicyView').then((m) => ({ default: m.CookiePolicyView })));
+const AccessibilityStatementView = lazy(() => import('./components/legal/AccessibilityStatementView').then((m) => ({ default: m.AccessibilityStatementView })));
+const AboutView = lazy(() => import('./components/legal/AboutView').then((m) => ({ default: m.AboutView })));
+const ContactView = lazy(() => import('./components/legal/ContactView').then((m) => ({ default: m.ContactView })));
+const DataDeletionView = lazy(() => import('./components/legal/DataDeletionView').then((m) => ({ default: m.DataDeletionView })));
 import { CookieConsentBanner } from './components/legal/CookieConsentBanner';
 import { StoragePreferencesModal } from './components/legal/StoragePreferencesModal';
 
 // Auth & Dashboard & Classroom Views
 import { useAuth } from './features/auth/AuthContext';
 import { AuthModal } from './features/auth/components/AuthModal';
-import { AuthPageView } from './features/auth/components/AuthPageView';
+const AuthPageView = lazy(() => import('./features/auth/components/AuthPageView').then((m) => ({ default: m.AuthPageView })));
 import { ProfileCustomizationModal } from './features/auth/components/ProfileCustomizationModal';
 import { GuestLimitModal } from './features/guest/components/GuestLimitModal';
 import {
@@ -30,11 +30,11 @@ import {
   getGuestChallengeLimit,
   isGuestLimitReached,
 } from './features/guest/guestAccessService';
-import { StudentDashboard } from './features/dashboard/components/StudentDashboard';
-import { TeacherDashboard } from './features/dashboard/components/TeacherDashboard';
-import { ClassroomArenaView } from './features/classroom/components/ClassroomArenaView';
-import { AdminLoginView } from './features/admin/components/AdminLoginView';
-import { AdminDashboardLayout } from './features/admin/components/AdminDashboardLayout';
+const StudentDashboard = lazy(() => import('./features/dashboard/components/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
+const TeacherDashboard = lazy(() => import('./features/dashboard/components/TeacherDashboard').then((m) => ({ default: m.TeacherDashboard })));
+const ClassroomArenaView = lazy(() => import('./features/classroom/components/ClassroomArenaView').then((m) => ({ default: m.ClassroomArenaView })));
+const AdminLoginView = lazy(() => import('./features/admin/components/AdminLoginView').then((m) => ({ default: m.AdminLoginView })));
+const AdminDashboardLayout = lazy(() => import('./features/admin/components/AdminDashboardLayout').then((m) => ({ default: m.AdminDashboardLayout })));
 import { toast } from 'sonner';
 
 // Lazy load each module for optimal performance
@@ -181,6 +181,12 @@ export default function App() {
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
         return;
@@ -274,7 +280,17 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F5F5F0] text-slate-900 flex flex-col font-sans selection:bg-[#FFD166] selection:text-black">
-      <AnimatePresence mode="wait">
+      <Suspense
+        fallback={
+          <div className="flex items-center justify-center min-h-[60vh]">
+            <div className="flex flex-col items-center gap-3">
+              <div className="w-8 h-8 border-3 border-black border-t-[#FFD166] rounded-full animate-spin" />
+              <div className="text-xs font-mono font-bold text-black">Loading workspace...</div>
+            </div>
+          </div>
+        }
+      >
+        <AnimatePresence mode="wait">
         {/* Dedicated Split-Screen Authentication Experience (Part 6) */}
         {activeSpecialView === 'auth' ? (
           <motion.div
@@ -466,7 +482,8 @@ export default function App() {
             />
           </motion.div>
         )}
-      </AnimatePresence>
+        </AnimatePresence>
+      </Suspense>
 
       {/* Floating Retro Tactical Navigation Dock */}
       {!activeLegalView && !activeSpecialView && (

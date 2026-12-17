@@ -197,9 +197,9 @@ export const getPlatformOverviewStats = async (): Promise<PlatformOverviewStats>
       supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
       supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
       supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'admin'),
-      supabase.from('classrooms').select('*', { count: 'exact', head: true }),
-      supabase.from('classroom_sessions').select('*', { count: 'exact', head: true }).in('status', ['active', 'lobby']),
-      supabase.from('learning_activity').select('*', { count: 'exact', head: true }),
+      supabase.from('classrooms').select('id', { count: 'exact', head: true }),
+      supabase.from('classroom_sessions').select('id', { count: 'exact', head: true }).in('status', ['active', 'lobby']),
+      supabase.from('learning_activity').select('id', { count: 'exact', head: true }),
     ]);
 
     if (err1 || err2 || err3 || err4 || err5 || err6) {
@@ -437,10 +437,56 @@ export const deleteUserAccount = async (userId: string): Promise<void> => {
   throw new Error('Service unavailable: Unable to delete account.');
 };
 
+// 4b. ATOMIC STUDENT XP ADJUSTMENT VIA SERVER-CONTROLLED RPC (Zero-floor + ledger parity)
+export const adjustStudentXp = async (
+  studentId: string,
+  delta: number,
+  reason: string
+): Promise<void> => {
+  const cleanReason = reason.trim();
+  if (!Number.isInteger(delta) || delta === 0 || delta < -500 || delta > 200) {
+    throw new Error('XP adjustment must be a non-zero integer between -500 and +200.');
+  }
+  if (!cleanReason) {
+    throw new Error('An administrative reason is required for XP adjustments.');
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data: success, error } = await supabase.rpc('admin_adjust_student_xp', {
+      p_student_id: studentId,
+      p_delta: delta,
+      p_reason: cleanReason,
+    });
+
+    if (error || !success) {
+      throw new Error(`Failed to adjust student XP: ${error?.message || 'Unauthorized action'}`);
+    }
+    return;
+  }
+
+  if (isDevFallback) {
+    const users = getDevStored<AdminUserItem[]>(ADMIN_USERS_KEY, INITIAL_USERS);
+    const idx = users.findIndex((u) => u.id === studentId);
+    if (idx === -1) {
+      throw new Error('Student profile not found.');
+    }
+    if (users[idx].role !== 'student') {
+      throw new Error(`Only student accounts can receive XP adjustments (target role: ${users[idx].role}).`);
+    }
+    users[idx].points = Math.max(0, (users[idx].points || 0) + delta);
+    setDevStored(ADMIN_USERS_KEY, users);
+    return;
+  }
+
+  throw new Error('Service unavailable: Unable to adjust student XP.');
+};
+
 // 5. MODULE CONFIGURATIONS
 export const getModules = async (): Promise<AdminModuleConfig[]> => {
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from('module_configs').select('*');
+    const { data, error } = await supabase
+      .from('module_configs')
+      .select('id, number, title, subtitle, category, grade, is_active, is_featured, total_runs, completion_rate, description');
     if (error) {
       throw new Error(`Failed to load module configs: ${error.message}`);
     }
@@ -518,14 +564,34 @@ export const getClassrooms = async (): Promise<AdminClassroomItem[]> => {
       throw new Error(`Failed to load classrooms: ${error.message}`);
     }
 
-    return (data || []).map((c: any) => ({
+    const rows = data || [];
+    const classroomIds = rows.map((c: { id: string }) => c.id);
+    const studentCounts = new Map<string, number>();
+
+    if (classroomIds.length > 0) {
+      const { data: enrolledRows, error: countErr } = await supabase
+        .from('profiles')
+        .select('classroom_id')
+        .eq('role', 'student')
+        .in('classroom_id', classroomIds);
+
+      if (!countErr && enrolledRows) {
+        for (const row of enrolledRows) {
+          if (row.classroom_id) {
+            studentCounts.set(row.classroom_id, (studentCounts.get(row.classroom_id) || 0) + 1);
+          }
+        }
+      }
+    }
+
+    return rows.map((c: any) => ({
       id: c.id,
       name: c.name,
       grade: c.grade,
       schoolName: c.school_name || 'Govt. Mizo School',
       teacherName: c.teacher?.display_name || 'Teacher',
       teacherEmail: c.teacher?.email || '',
-      studentCount: 0,
+      studentCount: studentCounts.get(c.id) || 0,
       status: c.status || 'active',
       createdAt: c.created_at,
     }));
@@ -582,6 +648,9 @@ export const getLiveSessions = async (): Promise<AdminLiveSession[]> => {
         status,
         duration_minutes,
         created_at,
+        classroom:classroom_id (
+          name
+        ),
         host:host_id (
           display_name,
           email
@@ -593,7 +662,26 @@ export const getLiveSessions = async (): Promise<AdminLiveSession[]> => {
       throw new Error(`Failed to load live sessions: ${error.message}`);
     }
 
-    return (data || []).map((s: any) => ({
+    const sessionRows = data || [];
+    const sessionIds = sessionRows.map((s: { id: string }) => s.id);
+    const participantCounts = new Map<string, number>();
+
+    if (sessionIds.length > 0) {
+      const { data: partRows, error: partErr } = await supabase
+        .from('session_participants')
+        .select('session_id')
+        .in('session_id', sessionIds);
+
+      if (!partErr && partRows) {
+        for (const p of partRows) {
+          if (p.session_id) {
+            participantCounts.set(p.session_id, (participantCounts.get(p.session_id) || 0) + 1);
+          }
+        }
+      }
+    }
+
+    return sessionRows.map((s: any) => ({
       id: s.id,
       code: s.code,
       title: s.title,
@@ -601,8 +689,8 @@ export const getLiveSessions = async (): Promise<AdminLiveSession[]> => {
       moduleTitle: s.module_name,
       hostName: s.host?.display_name || 'Host',
       hostEmail: s.host?.email || 'host@zirnastem.org',
-      classroomName: s.title,
-      participantsCount: 0,
+      classroomName: s.classroom?.name || s.title,
+      participantsCount: participantCounts.get(s.id) || 0,
       status: s.status,
       startedAt: s.created_at,
       durationMinutes: s.duration_minutes,
@@ -649,7 +737,7 @@ export const getPathways = async (): Promise<AdminCoursePathway[]> => {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('courses')
-      .select('*')
+      .select('id, title, tagline, color, created_at')
       .order('created_at', { ascending: true });
 
     if (error) {
@@ -695,7 +783,7 @@ export const getPrivacyRequests = async (): Promise<AdminPrivacyRequest[]> => {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('privacy_requests')
-      .select('*')
+      .select('id, type, user_email, requester_name, student_identifier, status, created_at, legal_deadline, details, admin_notes')
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -753,7 +841,7 @@ export const getAuditLogs = async (): Promise<AdminAuditLog[]> => {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('admin_audit_logs')
-      .select('*')
+      .select('id, created_at, admin_email, admin_name, action, target_resource, details, ip_address, status')
       .order('created_at', { ascending: false })
       .limit(100);
 
@@ -786,7 +874,7 @@ export const getPlatformSettings = async (): Promise<PlatformSettings> => {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('platform_settings')
-      .select('*')
+      .select('id, maintenance_mode, public_registration_open, guest_access_enabled, strict_child_privacy, default_session_timeout_minutes, system_notice_text, system_notice_active, organization_name, support_email, version')
       .eq('id', 'global_config')
       .maybeSingle();
 

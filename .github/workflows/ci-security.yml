@@ -1,0 +1,92 @@
+name: Security, Build & Verification CI
+
+on:
+  push:
+    branches:
+      - 'audit/**'
+      - ver
+      - main
+  pull_request:
+    branches:
+      - ver
+      - main
+      - 'audit/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-build-and-unit-security:
+    name: Typecheck, Bundle Scan & Isolated DB/Edge/Dashboard Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run build
+      - run: node scripts/verify-prod-bundle.mjs
+      - run: npm run test:security:db
+      - run: npm run test:security:edge
+      - run: npm run test:dashboard
+
+  postgres-16-replay-and-concurrency:
+    name: PostgreSQL 16 Clean Migration Replay & Concurrency Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+      - run: node scripts/verify-clean-migration-replay.mjs
+      - run: npm run test:concurrency:pg
+
+  playwright-e2e:
+    name: Playwright E2E Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/run-playwright.mjs --workers=2 --reporter=list
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-test-results
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

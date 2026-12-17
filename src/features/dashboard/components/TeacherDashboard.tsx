@@ -22,11 +22,18 @@ import {
 import { useAuth } from '../../auth/AuthContext';
 import { 
   getActiveSession, 
+  getMyActiveSessions,
   createLiveSession, 
   updateSessionStatus, 
-  INITIAL_CLASSROOMS, 
-  subscribeToClassroomEvents 
+  subscribeToClassroomEvents,
+  isDevFallback,
 } from '../../classroom/services/classroomService';
+import {
+  getTeacherClassrooms,
+  getStudentsByTeacher,
+  ClassroomOption,
+} from '../../auth/services/authService';
+import { UserProfile } from '../../auth/types';
 import { ClassroomSession, SessionGameMode, SessionDifficulty } from '../../classroom/types';
 import { MODULES_REGISTRY } from '../../../data/modulesRegistry';
 import { TeacherStudentsTab } from './teacher/TeacherStudentsTab';
@@ -47,6 +54,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'sessions' | 'students' | 'teams' | 'classrooms' | 'reports'>('sessions');
   const [session, setSession] = useState<ClassroomSession | null>(getActiveSession());
+  const [classrooms, setClassrooms] = useState<ClassroomOption[]>([]);
+  const [rosterStudents, setRosterStudents] = useState<UserProfile[]>([]);
   const [copiedCode, setCopiedCode] = useState(false);
 
   // New Session Form State
@@ -60,8 +69,24 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     const unsubscribe = subscribeToClassroomEvents((updated) => {
       setSession(updated);
     });
+
+    const teacherId = user?.id || (isDevFallback ? 'teacher-01' : '');
+    if (teacherId) {
+      Promise.all([
+        getTeacherClassrooms(teacherId).catch(() => []),
+        getStudentsByTeacher(teacherId).catch(() => []),
+        getMyActiveSessions().catch(() => []),
+      ]).then(([clsList, stuList, activeSessions]) => {
+        setClassrooms(clsList);
+        setRosterStudents(stuList);
+        if (activeSessions.length > 0) {
+          setSession(activeSessions[0]);
+        }
+      });
+    }
+
     return unsubscribe;
-  }, []);
+  }, [user?.id]);
 
   const handleCopyCode = () => {
     if (session?.code) {
@@ -177,23 +202,27 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             {/* Teacher Overview Metrics */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full lg:w-auto font-mono">
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
-                <div className="text-base sm:text-lg font-black text-black">76</div>
+                <div className="text-base sm:text-lg font-black text-black">{rosterStudents.length}</div>
                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Students</div>
               </div>
 
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
-                <div className="text-base sm:text-lg font-black text-black">3</div>
+                <div className="text-base sm:text-lg font-black text-black">{classrooms.length}</div>
                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Classes</div>
               </div>
 
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
-                <div className="text-base sm:text-lg font-black text-emerald-600">91%</div>
-                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Avg Accuracy</div>
+                <div className="text-base sm:text-lg font-black text-emerald-600">
+                  {session
+                    ? `${Math.round(Object.values(session.teams).reduce((sum, t) => sum + t.accuracy, 0) / 4)}%`
+                    : '—'}
+                </div>
+                <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Session Accuracy</div>
               </div>
 
               <div className="p-3 bg-[#FFFDF5] border-2 border-black rounded-xl brutal-shadow-xs text-center">
                 <div className="text-base sm:text-lg font-black text-purple-600">
-                  {session?.participants.length || 5} Live
+                  {session?.participants.length ?? 0} Live
                 </div>
                 <div className="text-[10px] uppercase font-bold text-slate-500 mt-0.5">Active Roster</div>
               </div>
@@ -243,7 +272,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 : 'bg-white text-slate-600 hover:text-black'
             }`}
           >
-            My Classrooms (3)
+            My Classrooms ({classrooms.length})
           </button>
           <button
             onClick={() => setActiveTab('reports')}
@@ -517,140 +546,171 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         {/* ============================================================
             TAB 3: MANAGE TEAMS & SQUADS
             ============================================================ */}
-        {activeTab === 'teams' && <TeacherTeamsTab />}
+        {activeTab === 'teams' && (
+          <TeacherTeamsTab session={session} onSessionChange={setSession} />
+        )}
 
         {/* ============================================================
             TAB 4: MY CLASSROOMS
             ============================================================ */}
         {activeTab === 'classrooms' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono">
-              {INITIAL_CLASSROOMS.map((cls) => (
-                <div
-                  key={cls.id}
-                  className="bg-white border-3 border-black brutal-shadow rounded-2xl p-6 flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="text-xs font-black bg-[#FFD166] px-2 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000]">
-                        {cls.grade}
-                      </span>
-                      <span className="text-xs text-slate-500 font-bold">
-                        {cls.studentCount} Students
-                      </span>
+            {classrooms.length === 0 ? (
+              <div className="bg-white border-3 border-black brutal-shadow rounded-2xl p-8 text-center font-mono text-xs text-slate-600">
+                No classrooms assigned to your educator account yet. Contact an administrator or create a live session directly from the Sessions tab.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono">
+                {classrooms.map((cls) => {
+                  const classStudentCount = rosterStudents.filter((s) => s.classroomId === cls.id).length;
+                  const matchingActiveCode =
+                    session && (session.status === 'active' || session.status === 'lobby') ? session.code : null;
+                  return (
+                    <div
+                      key={cls.id}
+                      className="bg-white border-3 border-black brutal-shadow rounded-2xl p-6 flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="text-xs font-black bg-[#FFD166] px-2 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000]">
+                            {cls.grade}
+                          </span>
+                          <span className="text-xs text-slate-500 font-bold">
+                            {classStudentCount} Student{classStudentCount === 1 ? '' : 's'}
+                          </span>
+                        </div>
+
+                        <h3 className="text-lg font-black text-black font-sans mb-1">
+                          {cls.name}
+                        </h3>
+                        <p className="text-xs text-slate-600 mb-4">
+                          {cls.schoolName || user?.schoolName || 'Mizoram Education Centre'}
+                        </p>
+
+                        {matchingActiveCode ? (
+                          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold flex items-center justify-between">
+                            <span>Live Session:</span>
+                            <span className="bg-emerald-600 text-white px-2 py-0.5 rounded">
+                              {matchingActiveCode}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-500 text-xs">
+                            No active session currently running
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-6 pt-4 border-t border-black/10 flex items-center gap-2">
+                        <button
+                          onClick={() => {
+                            setSessionTitle(`${cls.name} — Live Challenge`);
+                            setActiveTab('sessions');
+                            toast.info(`Configuring session for ${cls.name}`);
+                          }}
+                          className="retro-btn flex-1 py-2 bg-[#06D6A0] text-black border-2 border-black rounded-lg font-bold text-xs shadow-[2px_2px_0px_#000] cursor-pointer text-center"
+                        >
+                          Start Session
+                        </button>
+                        <button
+                          onClick={() => {
+                            const names = rosterStudents
+                              .filter((s) => s.classroomId === cls.id)
+                              .map((s) => `${s.displayName} (@${s.username || 'student'})`)
+                              .join('\n');
+                            navigator.clipboard?.writeText(names || `${cls.name}: 0 assigned students`);
+                            toast.info('Classroom roster copied to clipboard');
+                          }}
+                          className="p-2 bg-white border-2 border-black rounded-lg hover:bg-slate-100 cursor-pointer"
+                          title="Copy Roster"
+                        >
+                          <FileDown className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-
-                    <h3 className="text-lg font-black text-black font-sans mb-1">
-                      {cls.name}
-                    </h3>
-                    <p className="text-xs text-slate-600 mb-4">{cls.schoolName}</p>
-
-                    {cls.activeSessionCode ? (
-                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold flex items-center justify-between">
-                        <span>Active Session:</span>
-                        <span className="bg-emerald-600 text-white px-2 py-0.5 rounded">
-                          {cls.activeSessionCode}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-500 text-xs">
-                        No active session currently running
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-6 pt-4 border-t border-black/10 flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        setActiveTab('sessions');
-                        toast.info(`Configuring session for ${cls.name}`);
-                      }}
-                      className="retro-btn flex-1 py-2 bg-[#06D6A0] text-black border-2 border-black rounded-lg font-bold text-xs shadow-[2px_2px_0px_#000] cursor-pointer text-center"
-                    >
-                      Start Session
-                    </button>
-                    <button
-                      onClick={() => toast.info('Roster view exported to clipboard')}
-                      className="p-2 bg-white border-2 border-black rounded-lg hover:bg-slate-100 cursor-pointer"
-                      title="Export Roster"
-                    >
-                      <FileDown className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
         {/* ============================================================
-            TAB 3: REPORTS & LEARNING OUTCOMES
+            TAB 5: REPORTS & LEARNING OUTCOMES
             ============================================================ */}
         {activeTab === 'reports' && (
           <div className="bg-white border-3 border-black brutal-shadow rounded-2xl p-6 sm:p-8 space-y-6">
             <div>
               <h3 className="text-xl font-black text-black font-sans uppercase tracking-tight">
-                Classroom Learning Outcomes & Diagnostic Summary
+                Classroom Learning Outcomes & Session Summary
               </h3>
               <p className="text-xs text-slate-600 font-mono mt-0.5">
-                Aggregated performance metrics from recent classroom sessions.
+                {session
+                  ? `Live authoritative metrics from session ${session.code} (${session.moduleName}).`
+                  : 'Authoritative classroom summaries appear here once a live session has recorded student responses.'}
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 font-mono text-xs">
-              <div className="p-5 rounded-xl border-2 border-black bg-[#FFFDF5] space-y-4">
-                <div className="font-black text-sm uppercase text-black border-b border-black/10 pb-2 flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-amber-500" />
-                  <span>Strongest Concept Areas</span>
+            {session ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 font-mono text-xs">
+                <div className="p-5 rounded-xl border-2 border-black bg-[#FFFDF5] space-y-3">
+                  <div className="font-black text-sm uppercase text-black border-b border-black/10 pb-2 flex items-center gap-2">
+                    <Trophy className="w-4 h-4 text-amber-500" />
+                    <span>Squad Scoreboard ({session.code})</span>
+                  </div>
+                  {(Object.values(session.teams)).map((t) => (
+                    <div key={t.id} className="flex justify-between">
+                      <span>{t.name}:</span>
+                      <strong className="text-emerald-700">
+                        {t.score} pts ({t.accuracy}% acc, {t.completedChallenges} solved)
+                      </strong>
+                    </div>
+                  ))}
                 </div>
-                <div className="space-y-2">
-                  <div className="flex justify-between">
-                    <span>Symmetry Reflections across Y-Axis:</span>
-                    <strong className="text-emerald-700">96% Mastery</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Soroban Tens & Hundreds Addition:</span>
-                    <strong className="text-emerald-700">94% Mastery</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Equivalent Fraction Pizza Slicing:</span>
-                    <strong className="text-emerald-700">91% Mastery</strong>
-                  </div>
-                </div>
-              </div>
 
-              <div className="p-5 rounded-xl border-2 border-black bg-rose-50 border-rose-300 text-rose-950 space-y-4">
-                <div className="font-black text-sm uppercase text-rose-900 border-b border-rose-200 pb-2 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600" />
-                  <span>Concepts Needing Reinforcement</span>
-                </div>
-                <div className="space-y-2">
-                  <div className="flex justify-between">
-                    <span>Negative Coordinate Quadrant III Vectors:</span>
-                    <strong className="text-rose-700">71% Accuracy</strong>
+                <div className="p-5 rounded-xl border-2 border-black bg-[#F0FDF4] space-y-3">
+                  <div className="font-black text-sm uppercase text-black border-b border-black/10 pb-2 flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-emerald-700" />
+                    <span>Roster Participation</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Concave Lens Diverging Ray Projections:</span>
-                    <strong className="text-rose-700">68% Accuracy</strong>
+                    <span>Total Enrolled Students:</span>
+                    <strong>{rosterStudents.length}</strong>
                   </div>
                   <div className="flex justify-between">
-                    <span>Decimal to Percentage Fraction Conversion:</span>
-                    <strong className="text-rose-700">74% Accuracy</strong>
+                    <span>Joined Active Session:</span>
+                    <strong>{session.participants.length}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Class Goal Progress:</span>
+                    <strong>
+                      {session.challengeGoalProgress} / {session.challengeGoalTarget}
+                    </strong>
                   </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-6 rounded-xl border-2 border-dashed border-black/25 bg-[#FFFDF5] font-mono text-xs text-slate-600 text-center">
+                No active session metrics available yet. Create or join a live classroom session to view real-time team mastery and participation breakdowns.
+              </div>
+            )}
 
             <div className="pt-4 border-t border-black/10 flex items-center justify-between text-xs font-mono">
               <span className="text-slate-500">
-                Summary generated according to Mizoram Board of School Education (MBSE) Grade 6-8 Math Syllabus
+                Aligned with Mizoram Board of School Education (MBSE) Grade 6-8 STEM Curriculum
               </span>
               <button
-                onClick={() => toast.success('Downloaded Class Summary PDF report')}
+                onClick={() => {
+                  const summaryText = session
+                    ? `Session ${session.code} (${session.moduleName}): ${session.participants.length} participants, goal ${session.challengeGoalProgress}/${session.challengeGoalTarget}`
+                    : `Teacher Roster Summary: ${classrooms.length} classrooms, ${rosterStudents.length} students`;
+                  navigator.clipboard?.writeText(summaryText);
+                  toast.success('Copied authoritative class summary to clipboard');
+                }}
                 className="retro-btn px-4 py-2 bg-[#FFD166] text-black border-2 border-black rounded-lg font-bold shadow-[2px_2px_0px_#000] flex items-center gap-2 cursor-pointer"
               >
                 <FileDown className="w-4 h-4" />
-                <span>Export Official Class Report</span>
+                <span>Copy Session Report Summary</span>
               </button>
             </div>
           </div>
