@@ -19,6 +19,9 @@ playwright/.cache/
 .env.*
 !.env.example
 
+# Supabase CLI local temp files
+supabase/.temp/
+
 # Editor & OS files
 .vscode/
 .idea/

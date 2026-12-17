@@ -27,7 +27,7 @@ interface AuthContextType {
   signUp: (creds: SignUpCredentials) => Promise<UserProfile>;
   signOut: () => Promise<void>;
   enterAsGuest: (nickname?: string) => UserProfile;
-  updateProfile: (data: Partial<UserProfile>) => void;
+  updateProfile: (data: Partial<UserProfile>) => Promise<UserProfile | null>;
   isAuthModalOpen: boolean;
   authModalView: AuthModalView;
   openAuthModal: (view?: AuthModalView) => void;
@@ -165,11 +165,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return guest;
   };
 
-  const updateProfile = (data: Partial<UserProfile>) => {
-    const updated = authService.updateStoredProfile(data);
+  const updateProfile = async (data: Partial<UserProfile>): Promise<UserProfile | null> => {
+    const updated = await authService.updateStoredProfile(data);
     if (updated) {
       setUser(updated);
     }
+    return updated;
   };
 
   const openAuthModal = (view: AuthModalView = 'sign-in') => {

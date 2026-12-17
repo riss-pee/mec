@@ -105,12 +105,32 @@ async function main() {
         has_table_privilege('anon', 'public.profiles', 'SELECT') AS anon_prof_sel,
         has_table_privilege('public', 'public.profiles', 'SELECT') AS pub_prof_sel,
         has_table_privilege('authenticated', 'public.profiles', 'SELECT') AS auth_prof_sel,
+        has_table_privilege('authenticated', 'public.profiles', 'INSERT') AS auth_prof_ins,
+        has_table_privilege('authenticated', 'public.profiles', 'DELETE') AS auth_prof_del,
+        has_column_privilege('authenticated', 'public.profiles', 'email', 'UPDATE') AS auth_prof_upd_email,
+        has_column_privilege('authenticated', 'public.profiles', 'role', 'UPDATE') AS auth_prof_upd_role,
+        has_column_privilege('authenticated', 'public.profiles', 'display_name', 'UPDATE') AS auth_prof_upd_display,
+        has_table_privilege('anon', 'public.teacher_applications', 'INSERT') AS anon_app_ins,
+        has_function_privilege('anon', 'public.submit_teacher_application(text,text,text,text,text)', 'EXECUTE') AS anon_sub_app_exec,
         has_table_privilege('anon', 'public.auth_security_events', 'SELECT') AS anon_sec_sel,
         (SELECT COUNT(*)::int FROM pg_policies WHERE schemaname = 'public' AND tablename = 'profiles' AND policyname = 'Public read profiles') AS pub_read_pol_cnt;
     `)).rows[0];
 
     console.log('\nPost-Replay Privilege & Policy Audit:', JSON.stringify(privChk));
-    if (privChk.anon_prof_sel || privChk.pub_prof_sel || !privChk.auth_prof_sel || privChk.anon_sec_sel || privChk.pub_read_pol_cnt !== 0) {
+    if (
+      privChk.anon_prof_sel ||
+      privChk.pub_prof_sel ||
+      !privChk.auth_prof_sel ||
+      privChk.auth_prof_ins ||
+      privChk.auth_prof_del ||
+      privChk.auth_prof_upd_email ||
+      privChk.auth_prof_upd_role ||
+      !privChk.auth_prof_upd_display ||
+      privChk.anon_app_ins ||
+      !privChk.anon_sub_app_exec ||
+      privChk.anon_sec_sel ||
+      privChk.pub_read_pol_cnt !== 0
+    ) {
       throw new Error(`Post-replay privilege/policy check failed: ${JSON.stringify(privChk)}`);
     }
 

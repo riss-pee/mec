@@ -59,6 +59,7 @@ const discoveredTests = [
   { id: 'PG-20', title: 'Concurrent authenticate_student() brute-force serialization (crossed IP/account bucket locking, bounded cooldown, reset on login)' },
   { id: 'PG-21', title: 'Concurrent admin_review_teacher_application() race serialization (exactly-once atomic approval & audit logging)' },
   { id: 'PG-22', title: 'Live PostgreSQL profile RLS privacy verification (anon denied, student self-only, assigned teacher vs unrelated teacher, admin full)' },
+  { id: 'PG-23', title: 'Concurrent submit_teacher_application() deduplication serialization & column-level profile UPDATE enforcement' },
 ];
 
 function parseRpc(val) {
@@ -1376,6 +1377,50 @@ async function runRealConcurrencySuite(url) {
     if (!teaRows.includes(TEST_IDS.studentA) || teaRows.includes(TEST_IDS.admin) || teaRows.includes(unrelatedTeacher)) {
       throw new Error(`PG-22 active teacher scoping mismatch: ${JSON.stringify(teaRows)}`);
     }
+  });
+
+  await test('PG-23', 'Concurrent submit_teacher_application() serialization & column-level profile UPDATE enforcement', async (cA, cB, mon) => {
+    const raceEmail = `pg23-${crypto.randomUUID().slice(0, 8)}@zirna.test`;
+    await resetAuthContext(cA);
+    await resetAuthContext(cB);
+    await setAuthContext(cA, { role: 'anon', userId: null });
+    await setAuthContext(cB, { role: 'anon', userId: null });
+
+    const results = await Promise.allSettled([
+      cA.query(`SELECT public.submit_teacher_application('PG23 Applicant A', $1, 'Race School', 'Math', 'Concurrent 1') AS res;`, [raceEmail]),
+      cB.query(`SELECT public.submit_teacher_application('PG23 Applicant B', $1, 'Race School', 'Math', 'Concurrent 2') AS res;`, [raceEmail.toUpperCase()]),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    if (fulfilled.length !== 1 || rejected.length !== 1) {
+      throw new Error(`PG-23 expected 1 fulfilled & 1 rejected, got ${fulfilled.length} fulfilled / ${rejected.length} rejected`);
+    }
+    if (!/already awaiting administrator review|duplicate key/i.test(rejected[0].reason?.message || '')) {
+      throw new Error(`PG-23 unexpected rejection reason: ${rejected[0].reason?.message}`);
+    }
+
+    const rowCnt = Number((await mon.query(`SELECT COUNT(*)::int AS cnt FROM public.teacher_applications WHERE lower(trim(email)) = $1;`, [raceEmail])).rows[0].cnt);
+    if (rowCnt !== 1) {
+      throw new Error(`PG-23 expected 1 row in teacher_applications, got ${rowCnt}`);
+    }
+
+    const sessA = await issueBoundSession(mon, 'student.pga', '112233', TEST_IDS.studentA);
+    await resetAuthContext(cA);
+    await setAuthContext(cA, { role: 'authenticated', userId: TEST_IDS.studentA, sessionId: sessA.authSid });
+
+    let emailDenied = false;
+    try {
+      await cA.query(`UPDATE public.profiles SET email = $1 WHERE id = $2;`, [raceEmail, TEST_IDS.studentA]);
+    } catch (e) {
+      emailDenied = /permission denied/i.test(e.message);
+    }
+    if (!emailDenied) {
+      throw new Error('PG-23: authenticated student UPDATE of profiles.email must fail with permission denied');
+    }
+
+    await cA.query(`UPDATE public.profiles SET nickname = 'PG23Safe' WHERE id = $1;`, [TEST_IDS.studentA]);
+    await mon.query(`DELETE FROM public.teacher_applications WHERE lower(trim(email)) = $1;`, [raceEmail]);
   });
 
   await Promise.all([clientA.end(), clientB.end(), clientMon.end()]);

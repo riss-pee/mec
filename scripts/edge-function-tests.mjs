@@ -199,6 +199,24 @@ async function main() {
     assert(mockStorage.getItem('third_party_widget_pref') === '{"theme":"dark"}', 'Full erasure must never delete unrelated third-party keys');
   });
 
+  // 13. Verify teacher-provision-student Edge Function & hardened authService paths (Phase 1.1.2.3.15)
+  await runTest('EDGE-04', 'teacher-provision-student creates Auth user before profile update and authService removes direct profile/app writes', async () => {
+    const provSrc = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/teacher-provision-student/index.ts'), 'utf8');
+    const authSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/auth/services/authService.ts'), 'utf8');
+    const createIdx = provSrc.indexOf('auth.admin.createUser');
+    const profUpdIdx = provSrc.indexOf(".from('profiles')");
+    const credRpcIdx = provSrc.indexOf("rpc('provision_student_credential'");
+    assert(createIdx > 0 && profUpdIdx > createIdx && credRpcIdx > profUpdIdx, 'Must create auth.users before profile enrichment and credential RPC');
+    assert(provSrc.includes('auth.admin.deleteUser'), 'Must roll back auth.users identity if provisioning fails');
+
+    assert(authSrc.includes("functions.invoke('teacher-provision-student'"), 'createStudentAccount must call teacher-provision-student Edge Function');
+    assert(!authSrc.includes(".from('profiles').insert("), 'authService must not directly INSERT into public.profiles');
+    assert(authSrc.includes("supabase.rpc('submit_teacher_application'"), 'submitTeacherApplication must use atomic submit_teacher_application RPC');
+    assert(!authSrc.includes(".from('teacher_applications').insert(") && !authSrc.includes(".ilike('email', cleanEmail)"), 'authService must not bypass RLS or directly insert teacher_applications');
+    assert(authSrc.includes('export const updateStoredProfile = async'), 'updateStoredProfile must be async and await DB persistence');
+    assert(authSrc.includes('Failed to save profile changes:'), 'updateStoredProfile must throw on DB update error');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);
   if (failed > 0) process.exit(1);
 }

@@ -32,10 +32,10 @@ export const ProfileCustomizationModal: React.FC<ProfileCustomizationModalProps>
     setChosenAvatarId(avatar.id);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setIsSaving(true);
     try {
-      updateProfile({
+      await updateProfile({
         avatar: chosenAvatar,
         avatarId: chosenAvatarId,
         displayName: displayName.trim() || user.displayName,
@@ -43,8 +43,8 @@ export const ProfileCustomizationModal: React.FC<ProfileCustomizationModalProps>
       });
       toast.success('Profile avatar updated successfully!');
       onClose();
-    } catch {
-      toast.error('Failed to update profile avatar.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update profile avatar.');
     } finally {
       setIsSaving(false);
     }

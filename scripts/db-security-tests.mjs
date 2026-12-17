@@ -164,8 +164,11 @@ async function main() {
     GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
     GRANT SELECT, INSERT ON realtime.messages TO authenticated;
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;
-    REVOKE ALL ON public.profiles FROM anon, PUBLIC;
+    REVOKE ALL ON public.profiles FROM PUBLIC, anon, authenticated;
     GRANT SELECT ON public.profiles TO authenticated;
+    GRANT UPDATE (display_name, nickname, avatar, avatar_id, school_name, grade, updated_at) ON public.profiles TO authenticated;
+    GRANT ALL ON public.profiles TO service_role;
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.teacher_applications FROM PUBLIC, anon, authenticated;
     REVOKE ALL ON public.student_credentials FROM anon, authenticated, public;
     REVOKE ALL ON public.student_sessions FROM anon, authenticated, public;
     REVOKE ALL ON public.auth_rate_limits FROM anon, authenticated, public;
@@ -620,18 +623,18 @@ async function main() {
     }
   });
 
-  // Test 25: Direct profile privileged column tampering blocked
+  // Test 25: Direct profile privileged column tampering blocked (PostgreSQL column-level UPDATE grants)
   await runTest('TEST-25', 'CRITICAL-02: Student cannot directly modify points, role, or status on profiles', async () => {
     await expectError(
       () => asRole(db, 'authenticated', IDS.studentB, () =>
         db.query(`UPDATE public.profiles SET points = 99999 WHERE id = '${IDS.studentB}';`), sessTokB),
-      /Privileged profile and progress fields cannot be modified directly/i,
+      /permission denied/i,
       'Direct points update must be rejected'
     );
     await expectError(
       () => asRole(db, 'authenticated', IDS.studentB, () =>
         db.query(`UPDATE public.profiles SET role = 'teacher' WHERE id = '${IDS.studentB}';`), sessTokB),
-      /Privileged profile and progress fields cannot be modified directly/i,
+      /permission denied/i,
       'Direct role escalation to teacher must be rejected'
     );
   });
@@ -3306,6 +3309,183 @@ async function createMigrationTestDb(upToFile = null) {
     const rejRes = (await asRole(db, 'authenticated', IDS.admin, () =>
       db.query(`SELECT public.admin_review_teacher_application('${missingAppId}', 'rejected', 'Incomplete verification') AS res;`))).rows[0].res;
     assert(rejRes.success === true && rejRes.decision === 'rejected', 'Valid admin rejection must succeed');
+  });
+
+  // ==============================================================================
+  // PHASE 1.1.2.3.15 REGRESSION TESTS: COLUMN-LEVEL PROFILE GRANTS, PROVISIONING & APPLICATION HARDENING
+  // ==============================================================================
+
+  await runTest('TEST-P15-01', 'HIGH-P15: Column-level UPDATE allowlist & revoked client INSERT/DELETE protect profiles without trigger denylist', async () => {
+    const colPrivs = (await db.query(`
+      SELECT
+        has_table_privilege('authenticated', 'public.profiles', 'INSERT') AS auth_ins,
+        has_table_privilege('authenticated', 'public.profiles', 'DELETE') AS auth_del,
+        has_column_privilege('authenticated', 'public.profiles', 'email', 'UPDATE') AS upd_email,
+        has_column_privilege('authenticated', 'public.profiles', 'username', 'UPDATE') AS upd_username,
+        has_column_privilege('authenticated', 'public.profiles', 'role', 'UPDATE') AS upd_role,
+        has_column_privilege('authenticated', 'public.profiles', 'status', 'UPDATE') AS upd_status,
+        has_column_privilege('authenticated', 'public.profiles', 'points', 'UPDATE') AS upd_points,
+        has_column_privilege('authenticated', 'public.profiles', 'is_super_admin', 'UPDATE') AS upd_super,
+        has_column_privilege('authenticated', 'public.profiles', 'teacher_id', 'UPDATE') AS upd_teacher,
+        has_column_privilege('authenticated', 'public.profiles', 'classroom_id', 'UPDATE') AS upd_classroom,
+        has_column_privilege('authenticated', 'public.profiles', 'display_name', 'UPDATE') AS upd_display,
+        has_column_privilege('authenticated', 'public.profiles', 'nickname', 'UPDATE') AS upd_nick,
+        has_column_privilege('authenticated', 'public.profiles', 'avatar', 'UPDATE') AS upd_avatar;
+    `)).rows[0];
+    assert(colPrivs.auth_ins === false && colPrivs.auth_del === false, 'authenticated must have zero INSERT/DELETE on public.profiles');
+    assert(
+      !colPrivs.upd_email && !colPrivs.upd_username && !colPrivs.upd_role && !colPrivs.upd_status &&
+      !colPrivs.upd_points && !colPrivs.upd_super && !colPrivs.upd_teacher && !colPrivs.upd_classroom,
+      'Sensitive/identity profile columns must NOT grant UPDATE to authenticated'
+    );
+    assert(colPrivs.upd_display && colPrivs.upd_nick && colPrivs.upd_avatar, 'Safe display columns must remain updatable by authenticated');
+
+    const denylistCheck = await db.query(`
+      SELECT 1 FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE c.relname = 'profiles' AND t.tgname = 'trg_protect_profile_privileged_columns';
+    `);
+    assert(denylistCheck.rows.length === 0, 'Legacy trigger denylist must be replaced by column-level grants');
+
+    const targetAppEmail = 'prospective.teacher.p15@zirna.test';
+    const targetAppRes = (await asRole(db, 'anon', null, () =>
+      db.query(`SELECT public.submit_teacher_application('Prospective Educator', '${targetAppEmail}', 'Aizawl Model', 'Physics', 'Pending signup') AS res;`)
+    )).rows[0].res;
+    const targetAppId = targetAppRes.id;
+
+    // 1. Student cannot update own email or username (rejected at PostgreSQL privilege check)
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`UPDATE public.profiles SET email = '${targetAppEmail}' WHERE id = '${IDS.studentA}';`), sessTokA),
+      /permission denied/i,
+      'Student self-update of profiles.email must be denied by column grants'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`UPDATE public.profiles SET username = 'spoofed.username' WHERE id = '${IDS.studentA}';`), sessTokA),
+      /permission denied/i,
+      'Student self-update of profiles.username must be denied by column grants'
+    );
+
+    // 2. Teacher cannot directly INSERT or UPDATE provisioned student profiles via table endpoint
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherActive, () =>
+        db.query(`UPDATE public.profiles SET email = '${targetAppEmail}' WHERE id = '${IDS.studentA}';`)),
+      /permission denied/i,
+      'Teacher direct update of provisioned student email must be denied'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.teacherActive, () =>
+        db.query(`INSERT INTO public.profiles (id, email, display_name, role, teacher_id) VALUES ('${crypto.randomUUID()}', 'rogue@zirna.test', 'Rogue', 'student', '${IDS.teacherActive}');`)),
+      /permission denied/i,
+      'Teacher direct INSERT on public.profiles must be denied'
+    );
+
+    // 3. Legitimate display-only self-update still succeeds without error
+    await asRole(db, 'authenticated', IDS.studentA, () =>
+      db.query(`UPDATE public.profiles SET nickname = 'AlexSafe', avatar = '🦉' WHERE id = '${IDS.studentA}';`), sessTokA);
+    const profAfter = (await db.query(`SELECT nickname, email, role FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0];
+    assert(profAfter.nickname === 'AlexSafe' && profAfter.role === 'student' && profAfter.email !== targetAppEmail, 'Safe profile update must work while email & role stay unchanged');
+
+    // 4. Approval of unprofiled application refuses to elevate studentA
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_review_teacher_application('${targetAppId}', 'approved', 'Should not elevate studentA');`)),
+      /no user profile exists/i,
+      'Application with no matching profile must remain unapproved'
+    );
+  });
+
+  await runTest('TEST-P15-02', 'HIGH-P15: submit_teacher_application RPC prevents silent RLS duplicate bypass, binds authenticated uid, and stops classroom-student squatting', async () => {
+    // 1. Direct table INSERT by anon or authenticated is rejected (must use submit_teacher_application RPC)
+    await expectError(
+      () => asRole(db, 'anon', null, () =>
+        db.query(`INSERT INTO public.teacher_applications (full_name, email, school_name, designation, reason, status) VALUES ('Bypass', 'bypass@zirna.test', 'School', 'Staff', 'Bypass', 'approved');`)),
+      /permission denied/i,
+      'Direct anon INSERT into teacher_applications must be denied'
+    );
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`INSERT INTO public.teacher_applications (full_name, email, school_name, designation, reason) VALUES ('Bypass', 'bypass2@zirna.test', 'School', 'Staff', 'Bypass');`), sessTokA),
+      /permission denied/i,
+      'Direct authenticated INSERT into teacher_applications must be denied'
+    );
+
+    // 2. submit_teacher_application RPC enforces pending deduplication reliably (closing silent RLS select gap)
+    const anonEmail = 'public.applicant.p15@zirna.test';
+    const sub1 = (await asRole(db, 'anon', null, () =>
+      db.query(`SELECT public.submit_teacher_application('Public Teacher', '${anonEmail}', 'Zirna Academy', 'Lead', 'First apply') AS res;`)
+    )).rows[0].res;
+    assert(sub1.status === 'pending' && sub1.applicantUserId === null, 'Anon submission must stay pending with null applicantUserId');
+
+    await expectError(
+      () => asRole(db, 'anon', null, () =>
+        db.query(`SELECT public.submit_teacher_application('Duplicate Teacher', '${anonEmail}', 'Zirna Academy', 'Lead', 'Duplicate apply');`)),
+      /already awaiting administrator review/i,
+      'Duplicate pending application for same email must be rejected by RPC'
+    );
+
+    // 3. Authenticated student cannot submit a teacher_application for another email address
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.studentA, () =>
+        db.query(`SELECT public.submit_teacher_application('Impersonator', 'other.person@zirna.test', 'School', 'Staff', 'Spoof');`), sessTokA),
+      /must match your verified account email/i,
+      'Authenticated user cannot file teacher application for someone else email'
+    );
+
+    // 4. Unauthenticated application matching a teacher-provisioned classroom student cannot elevate them
+    const studentARow = (await db.query(`SELECT email FROM public.profiles WHERE id = '${IDS.studentA}';`)).rows[0];
+    const stuApp = (await asRole(db, 'anon', null, () =>
+      db.query(`SELECT public.submit_teacher_application('Student A Spoof', '${studentARow.email}', 'School', 'Staff', 'Squat attempt') AS res;`)
+    )).rows[0].res;
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_review_teacher_application('${stuApp.id}', 'approved', 'Should block provisioned student');`)),
+      /teacher-provisioned student accounts cannot claim unauthenticated applications/i,
+      'Provisioned classroom student must never claim unauthenticated teacher application'
+    );
+
+    // 5. Rejection still succeeds even if duplicate historical profiles share an email
+    const dupEmail = 'historical.dup.p15@zirna.test';
+    const dupU1 = crypto.randomUUID();
+    const dupU2 = crypto.randomUUID();
+    const dupAppId = crypto.randomUUID();
+    await db.exec(`
+      INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
+        ('${dupU1}', '${dupEmail}', '{"display_name":"Dup One"}'),
+        ('${dupU2}', '${dupEmail}', '{"display_name":"Dup Two"}');
+      INSERT INTO public.teacher_applications (id, full_name, email, school_name, designation, reason, status)
+      VALUES ('${dupAppId}', 'Dup Applicant', '${dupEmail}', 'School', 'Math', 'Collision test', 'pending');
+    `);
+
+    await expectError(
+      () => asRole(db, 'authenticated', IDS.admin, () =>
+        db.query(`SELECT public.admin_review_teacher_application('${dupAppId}', 'approved', 'Ambiguous');`)),
+      /multiple profiles match/i,
+      'Approval must still reject ambiguous historical email collisions'
+    );
+
+    const dupReject = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_review_teacher_application('${dupAppId}', 'rejected', 'Duplicate email cleanup') AS res;`))).rows[0].res;
+    assert(dupReject.success === true && dupReject.decision === 'rejected', 'Admin must still be able to reject colliding applications');
+
+    // 6. Legitimate authenticated self-application binds applicant_user_id = auth.uid() and promotes strictly that profile
+    const selfUserId = crypto.randomUUID();
+    const selfEmail = 'self.bound.p15@zirna.test';
+    await db.exec(`
+      INSERT INTO auth.users (id, email, raw_user_meta_data)
+      VALUES ('${selfUserId}', '${selfEmail}', '{"display_name":"Self Applicant"}');
+    `);
+    const selfSub = (await asRole(db, 'authenticated', selfUserId, () =>
+      db.query(`SELECT public.submit_teacher_application('Self Applicant', '${selfEmail}', 'Aizawl High', 'Chemistry', 'Verified own-email request') AS res;`)
+    )).rows[0].res;
+    assert(selfSub.applicantUserId === selfUserId && selfSub.status === 'pending', 'Authenticated RPC must bind applicant_user_id to auth.uid()');
+
+    const boundApprove = (await asRole(db, 'authenticated', IDS.admin, () =>
+      db.query(`SELECT public.admin_review_teacher_application('${selfSub.id}', 'approved', 'Bound promotion check') AS res;`))).rows[0].res;
+    assert(boundApprove.success === true && boundApprove.profileId === selfUserId, 'Approval must promote the exact bound applicant_user_id');
+    const promotedRole = (await db.query(`SELECT role, status FROM public.profiles WHERE id = '${selfUserId}';`)).rows[0];
+    assert(promotedRole.role === 'teacher' && promotedRole.status === 'active', 'Bound applicant must become active teacher');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed (Total: ${passed + failed})\n`);

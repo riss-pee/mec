@@ -452,73 +452,58 @@ export const createStudentAccount = async (
     throw new Error('Student username must contain only letters, numbers, dots, or dashes.');
   }
 
-  // Generate cryptographically secure 6-digit temporary PIN
-  const randomArray = new Uint32Array(1);
-  crypto.getRandomValues(randomArray);
-  const generatedPin = (100000 + (randomArray[0] % 900000)).toString();
-  const createdAt = new Date().toISOString();
-
   if (isSupabaseConfigured && supabase) {
-    const studentId = crypto.randomUUID();
-
-    // 1. Insert profile with temporary_pin explicitly nullified
-    const { error: profileErr } = await supabase.from('profiles').insert({
-      id: studentId,
-      username: cleanUsername,
-      display_name: req.displayName.trim(),
-      nickname: req.displayName.trim().split(' ')[0],
-      email: `${cleanUsername}@student.zirnastem.org`,
-      role: 'student',
-      status: 'active',
-      avatar: req.avatar || '🚀',
-      avatar_id: req.avatarId || 'avatar-astro-rocket',
-      school_name: teacher.schoolName || 'Govt. Mizo High School, Aizawl',
-      grade: req.grade || 'Class 6',
-      roll_number: req.rollNumber?.trim(),
-      classroom_id: req.classroomId,
-      teacher_id: teacher.id,
-      temporary_pin: null, // Zero plaintext credential storage in profiles table
-      is_first_login: true,
-      streak_days: 1,
-      longest_streak: 1,
-      points: 100,
-      total_learning_minutes: 0,
-      created_at: createdAt,
+    const { data: fnData, error: fnErr } = await supabase.functions.invoke('teacher-provision-student', {
+      body: {
+        displayName: req.displayName.trim(),
+        username: cleanUsername,
+        classroomId: req.classroomId,
+        classroomName: req.classroomName,
+        grade: req.grade || 'Class 6',
+        rollNumber: req.rollNumber?.trim() || null,
+        avatar: req.avatar || '🚀',
+        avatarId: req.avatarId || 'avatar-astro-rocket',
+      },
     });
 
-    if (profileErr) {
-      if (profileErr.code === '23505') {
-        throw new Error(`The username "${cleanUsername}" is already taken. Please choose another username.`);
+    if (fnErr || !fnData?.success) {
+      let edgeErrorMsg: string | null = null;
+      const errContext = (fnErr as { context?: { status?: number; json?: () => Promise<{ error?: string }> } } | null)?.context;
+      if (errContext && typeof errContext.json === 'function') {
+        try {
+          const parsed = await errContext.json();
+          if (parsed?.error) edgeErrorMsg = parsed.error;
+        } catch {
+          // Ignore non-JSON error payloads
+        }
       }
-      throw new Error(`Database error: ${profileErr.message}`);
-    }
 
-    // 2. Provision credential via server-side salted bcrypt RPC
-    const { data: credSuccess, error: credErr } = await supabase.rpc('provision_student_credential', {
-      p_student_id: studentId,
-      p_username: cleanUsername,
-      p_pin: generatedPin,
-    });
+      if (!edgeErrorMsg && (errContext?.status === 404 || /failed to send a request|not found/i.test(fnErr?.message || ''))) {
+        throw new Error('Student provisioning backend (teacher-provision-student) is not deployed yet. Apply migrations and deploy Edge Functions before provisioning students.');
+      }
 
-    if (credErr || !credSuccess) {
-      // Rollback profile insert on credential provisioning failure
-      await supabase.from('profiles').delete().eq('id', studentId);
-      throw new Error(`Failed to secure student credentials: ${credErr?.message || 'Server error'}`);
+      throw new Error(fnData?.error || edgeErrorMsg || fnErr?.message || 'Failed to provision student account.');
     }
 
     return {
-      studentId,
-      displayName: req.displayName.trim(),
-      username: cleanUsername,
-      temporaryPin: generatedPin,
-      classroomId: req.classroomId,
-      classroomName: req.classroomName,
-      createdAt,
+      studentId: fnData.studentId,
+      displayName: fnData.displayName,
+      username: fnData.username,
+      temporaryPin: fnData.temporaryPin,
+      classroomId: fnData.classroomId,
+      classroomName: fnData.classroomName || req.classroomName,
+      createdAt: fnData.createdAt,
     };
   }
 
   // Development Fallback Only
   if (isDevFallback) {
+    // Generate cryptographically secure 6-digit temporary PIN for local offline dev mock
+    const randomArray = new Uint32Array(1);
+    crypto.getRandomValues(randomArray);
+    const generatedPin = (100000 + (randomArray[0] % 900000)).toString();
+    const createdAt = new Date().toISOString();
+
     const users = getStoredUsers();
     const existing = users.find((u) => u.username && u.username.toLowerCase() === cleanUsername);
     if (existing) {
@@ -652,41 +637,30 @@ export const submitTeacherApplication = async (
   const cleanEmail = req.email.trim().toLowerCase();
 
   if (isSupabaseConfigured && supabase) {
-    const { data: existing } = await supabase
-      .from('teacher_applications')
-      .select('*')
-      .ilike('email', cleanEmail)
-      .eq('status', 'pending')
-      .maybeSingle();
+    const { data, error } = await supabase.rpc('submit_teacher_application', {
+      p_full_name: req.fullName.trim(),
+      p_email: cleanEmail,
+      p_school_name: req.schoolName.trim(),
+      p_designation: req.designation.trim(),
+      p_reason: req.reason.trim(),
+    });
 
-    if (existing) {
-      throw new Error('A teacher application for this email address is already awaiting administrator review.');
+    if (error) {
+      if (error.code === 'PGRST202' || /could not find the function/i.test(error.message || '')) {
+        throw new Error('Teacher application service requires the latest database migration before accepting submissions.');
+      }
+      throw new Error(`Application submission error: ${error.message}`);
     }
-
-    const { data, error } = await supabase
-      .from('teacher_applications')
-      .insert({
-        full_name: req.fullName.trim(),
-        email: cleanEmail,
-        school_name: req.schoolName.trim(),
-        designation: req.designation.trim(),
-        reason: req.reason.trim(),
-        status: 'pending',
-      })
-      .select()
-      .single();
-
-    if (error) throw new Error(`Application submission error: ${error.message}`);
 
     return {
       id: data.id,
-      fullName: data.full_name,
+      fullName: data.fullName,
       email: data.email,
-      schoolName: data.school_name,
+      schoolName: data.schoolName,
       designation: data.designation,
       reason: data.reason,
       status: data.status,
-      submittedAt: data.created_at,
+      submittedAt: data.submittedAt,
     };
   }
 
@@ -847,6 +821,41 @@ export const signUpWithEmail = async (creds: SignUpCredentials): Promise<UserPro
   const safeRole: UserRole = creds.role === 'admin' ? 'student' : creds.role;
 
   if (safeRole === 'teacher') {
+    if (isSupabaseConfigured && supabase) {
+      const cleanEmail = creds.email.trim().toLowerCase();
+      const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: creds.password,
+        options: {
+          data: {
+            display_name: creds.displayName.trim(),
+            role: 'student',
+            school_name: creds.schoolName || 'Govt. Mizo School',
+          },
+        },
+      });
+
+      if (signUpErr) {
+        throw new Error(signUpErr.message);
+      }
+
+      try {
+        await submitTeacherApplication({
+          fullName: creds.displayName,
+          email: cleanEmail,
+          schoolName: creds.schoolName || 'Govt. Mizo School',
+          designation: 'Educator',
+          reason: 'Self-registered teacher account request',
+        });
+      } finally {
+        if (signUpData?.session) {
+          await signOutUser();
+        }
+      }
+
+      throw new Error('Teacher application submitted! Please verify your email address and await administrator approval before login.');
+    }
+
     await submitTeacherApplication({
       fullName: creds.displayName,
       email: creds.email,
@@ -930,38 +939,49 @@ export const createGuestSession = (nickname?: string): UserProfile => {
   return guestProfile;
 };
 
-export const updateStoredProfile = (data: Partial<UserProfile>): UserProfile | null => {
+export const updateStoredProfile = async (data: Partial<UserProfile>): Promise<UserProfile | null> => {
+  const raw = localStorage.getItem(LOCAL_STORAGE_USER_KEY);
+  if (!raw) return null;
+
+  let current: UserProfile;
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_USER_KEY);
-    if (!raw) return null;
-    const current: UserProfile = JSON.parse(raw);
-    const updated: UserProfile = sanitizeProfile({ ...current, ...data });
-    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(updated));
+    current = JSON.parse(raw);
+  } catch {
+    return null;
+  }
 
-    if (isDevFallback) {
-      const users = getStoredUsers();
-      const idx = users.findIndex((u) => u.id === updated.id);
-      if (idx !== -1) {
-        users[idx] = updated;
-        saveUsers(users);
-      }
-    }
+  const updated: UserProfile = sanitizeProfile({ ...current, ...data });
 
-    if (isSupabaseConfigured && supabase && !updated.isGuest) {
-      supabase.from('profiles').update({
+  if (isSupabaseConfigured && supabase && !updated.isGuest) {
+    const { error } = await supabase
+      .from('profiles')
+      .update({
         display_name: updated.displayName,
         nickname: updated.nickname,
         avatar: updated.avatar,
         avatar_id: updated.avatarId,
         school_name: updated.schoolName,
         grade: updated.grade,
-      }).eq('id', updated.id).then();
-    }
+      })
+      .eq('id', updated.id);
 
-    return updated;
-  } catch {
-    return null;
+    if (error) {
+      throw new Error(`Failed to save profile changes: ${error.message}`);
+    }
   }
+
+  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(updated));
+
+  if (isDevFallback) {
+    const users = getStoredUsers();
+    const idx = users.findIndex((u) => u.id === updated.id);
+    if (idx !== -1) {
+      users[idx] = updated;
+      saveUsers(users);
+    }
+  }
+
+  return updated;
 };
 
 export const signOutUser = async (): Promise<void> => {
