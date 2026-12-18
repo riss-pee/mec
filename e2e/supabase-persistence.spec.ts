@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Supabase Database Persistence Verification', () => {
+  test.skip(
+    !process.env.VITE_SUPABASE_URL || !process.env.VITE_SUPABASE_ANON_KEY,
+    'Requires a configured Supabase project'
+  );
+
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem(
