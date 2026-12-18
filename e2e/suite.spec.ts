@@ -1,6 +1,15 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'zirna_storage_consent_v1',
+        JSON.stringify({ essential: true, functional: true, analytics: false, hasConsented: true, timestamp: Date.now() })
+      );
+    });
+  });
+
   test('should load the Hub with MEC layout, all 7 modules and branding', async ({ page }) => {
     await page.goto('/');
 
@@ -39,10 +48,10 @@ test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
     await page.getByRole('button', { name: /Launch Game/i }).first().click();
 
     // Verify module wrapper header is visible
-    await expect(page.getByText('Hub Overview')).toBeVisible();
+    await expect(page.locator('header').getByText('Hub Overview')).toBeVisible();
 
     // Click Back to Hub
-    await page.getByRole('button', { name: /Hub Overview/i }).click();
+    await page.locator('header').getByRole('button', { name: /Hub Overview/i }).click();
 
     // Verify back on Hub
     await expect(page.locator('h1')).toBeVisible();

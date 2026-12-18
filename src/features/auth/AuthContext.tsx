@@ -9,6 +9,7 @@ import {
   AuthModalView,
 } from './types';
 import * as authService from './services/authService';
+import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { toast } from 'sonner';
 
 interface AuthContextType {
@@ -50,23 +51,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isFirstLoginModalOpen, setIsFirstLoginModalOpen] = useState(false);
 
   useEffect(() => {
-    const initAuth = async () => {
+    let mounted = true;
+
+    const syncProfile = async () => {
       try {
         const profile = await authService.getCurrentUserProfile();
+        if (!mounted) return;
         if (profile?.status === 'suspended') {
           await authService.signOutUser();
-          setUser(null);
-          toast.error('Your account is currently suspended.');
+          if (mounted) {
+            setUser(null);
+            toast.error('Your account is currently suspended.');
+          }
         } else {
           setUser(profile);
         }
       } catch {
-        setUser(null);
+        if (mounted) {
+          setUser(null);
+        }
       } finally {
-        setIsLoading(false);
+        if (mounted) {
+          setIsLoading(false);
+        }
       }
     };
-    initAuth();
+
+    syncProfile();
+
+    if (isSupabaseConfigured && supabase) {
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((event) => {
+        if (!mounted) return;
+
+        if (event === 'SIGNED_OUT') {
+          setUser((prev) => (prev?.isGuest ? prev : null));
+          setIsLoading(false);
+          return;
+        }
+
+        if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+          // Defer async Supabase calls out of the onAuthStateChange callback to avoid auth lock contention
+          setTimeout(() => {
+            if (mounted) {
+              void syncProfile();
+            }
+          }, 0);
+        }
+      });
+
+      return () => {
+        mounted = false;
+        subscription.unsubscribe();
+      };
+    }
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const signIn = async (creds: SignInCredentials): Promise<UserProfile> => {
