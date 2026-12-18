@@ -22,6 +22,7 @@ import { StoragePreferencesModal } from './components/legal/StoragePreferencesMo
 // Auth & Dashboard & Classroom Views
 import { useAuth } from './features/auth/AuthContext';
 import { AuthModal } from './features/auth/components/AuthModal';
+import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
 const AuthPageView = lazy(() => import('./features/auth/components/AuthPageView').then((m) => ({ default: m.AuthPageView })));
 import { ProfileCustomizationModal } from './features/auth/components/ProfileCustomizationModal';
 import { GuestLimitModal } from './features/guest/components/GuestLimitModal';
@@ -72,6 +73,7 @@ type SpecialView = 'dashboard' | 'classroom' | 'teacher' | 'admin' | 'admin/logi
 export default function App() {
   const {
     user,
+    isAuthenticated,
     isTeacher,
     isAdmin,
     openAuthModal,
@@ -251,7 +253,7 @@ export default function App() {
   };
 
   const handleNavigateDashboard = () => {
-    if (!user) {
+    if (!isAuthenticated) {
       openAuthModal('sign-in');
       return;
     }
@@ -269,6 +271,14 @@ export default function App() {
   };
 
   const handleNavigateTeacher = () => {
+    if (!isAuthenticated) {
+      openAuthModal('sign-in');
+      return;
+    }
+    if (!isTeacher && !isAdmin) {
+      toast.error('Teacher privileges are required to access the teacher workspace.');
+      return;
+    }
     setActiveSpecialView('teacher');
     setActiveLegalView(null);
     setActiveModuleId(null);
@@ -329,14 +339,25 @@ export default function App() {
             transition={{ duration: 0.15 }}
             className="flex-1"
           >
-            {isAdmin ? (
+            <ProtectedRoute
+              allowedRoles={['admin']}
+              onBackToHub={handleBackToHub}
+              resourceName="the administrator console"
+              unauthenticatedFallback={
+                <AdminLoginView
+                  onSuccess={() => setActiveSpecialView('admin/dashboard')}
+                  onBackToHub={handleBackToHub}
+                />
+              }
+              unauthorizedFallback={
+                <AdminLoginView
+                  onSuccess={() => setActiveSpecialView('admin/dashboard')}
+                  onBackToHub={handleBackToHub}
+                />
+              }
+            >
               <AdminDashboardLayout onBackToHub={handleBackToHub} />
-            ) : (
-              <AdminLoginView
-                onSuccess={() => setActiveSpecialView('admin/dashboard')}
-                onBackToHub={handleBackToHub}
-              />
-            )}
+            </ProtectedRoute>
           </motion.div>
         ) : activeSpecialView === 'dashboard' ? (
           <motion.div
@@ -347,19 +368,25 @@ export default function App() {
             transition={{ duration: 0.15 }}
             className="flex-1"
           >
-            {isTeacher ? (
-              <TeacherDashboard
-                onSelectModule={handleSelectModule}
-                onNavigateClassroom={handleNavigateClassroom}
-                onBackToHub={handleBackToHub}
-              />
-            ) : (
-              <StudentDashboard
-                onSelectModule={handleSelectModule}
-                onNavigateClassroom={handleNavigateClassroom}
-                onBackToHub={handleBackToHub}
-              />
-            )}
+            <ProtectedRoute
+              onBackToHub={handleBackToHub}
+              onRequireAuth={() => setActiveSpecialView('auth')}
+              resourceName="your learning dashboard"
+            >
+              {isTeacher ? (
+                <TeacherDashboard
+                  onSelectModule={handleSelectModule}
+                  onNavigateClassroom={handleNavigateClassroom}
+                  onBackToHub={handleBackToHub}
+                />
+              ) : (
+                <StudentDashboard
+                  onSelectModule={handleSelectModule}
+                  onNavigateClassroom={handleNavigateClassroom}
+                  onBackToHub={handleBackToHub}
+                />
+              )}
+            </ProtectedRoute>
           </motion.div>
         ) : activeSpecialView === 'classroom' ? (
           <motion.div
@@ -385,11 +412,18 @@ export default function App() {
             transition={{ duration: 0.15 }}
             className="flex-1"
           >
-            <TeacherDashboard
-              onSelectModule={handleSelectModule}
-              onNavigateClassroom={handleNavigateClassroom}
+            <ProtectedRoute
+              allowedRoles={['teacher', 'admin']}
               onBackToHub={handleBackToHub}
-            />
+              onRequireAuth={() => setActiveSpecialView('auth')}
+              resourceName="the teacher workspace"
+            >
+              <TeacherDashboard
+                onSelectModule={handleSelectModule}
+                onNavigateClassroom={handleNavigateClassroom}
+                onBackToHub={handleBackToHub}
+              />
+            </ProtectedRoute>
           </motion.div>
         ) : activeLegalView ? (
           /* State B: Legal & Compliance View Active */
