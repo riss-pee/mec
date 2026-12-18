@@ -11,7 +11,6 @@ ALTER FUNCTION public.current_jwt_session_id()
 -- 2. Revoke all direct RPC EXECUTE privileges on trigger / event-trigger functions
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.prevent_self_admin_registration() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
 
 -- 3. Revoke PUBLIC and anon EXECUTE on authenticated-only helpers and lifecycle RPC
 REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC, anon;
