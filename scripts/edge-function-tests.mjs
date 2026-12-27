@@ -79,7 +79,7 @@ async function main() {
   // 4. Verify AuthModal no longer exposes hardcoded demo credentials in production
   await runTest('AUTH-01', 'AuthModal demo quick-fill gated by isDevFallback without student123', async () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), 'src/features/auth/components/AuthModal.tsx'), 'utf8');
-    assert(src.includes('{isDevFallback && ('), 'Quick demo buttons must be gated by isDevFallback');
+    assert(src.includes('{import.meta.env.DEV && isDevFallback && ('), 'Quick demo buttons must be gated to development fallback');
     assert(!src.includes('student123'), 'Universal bypass student123 must not appear in AuthModal');
   });
 
