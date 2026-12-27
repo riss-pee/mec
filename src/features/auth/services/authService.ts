@@ -278,8 +278,8 @@ export const getCurrentUserProfile = async (): Promise<UserProfile | null> => {
         throw new Error('This account has been suspended by an administrator.');
       }
 
-      // Priority 2: For students, verify non-revoked & non-expired student_sessions entry
-      if (profile.role === 'student') {
+      // Priority 2: For PIN-provisioned students (who have a username), verify non-revoked & non-expired student_sessions entry
+      if (profile.role === 'student' && profile.username) {
         const { data: hasActiveSession, error: sessCheckErr } = await supabase.rpc(
           'has_active_student_session',
           { p_student_id: user.id }

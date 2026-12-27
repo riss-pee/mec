@@ -91,7 +91,14 @@ export default function App() {
     legalId: LegalViewId | null;
     specialView: SpecialView;
   } => {
+    const pathname = window.location.pathname.replace(/\/+$/, '').toLowerCase();
     const rawHash = window.location.hash.replace('#', '').trim();
+    if (pathname === '/admin' || pathname === '/admin/login') {
+      return { moduleId: null, legalId: null, specialView: 'admin/login' };
+    }
+    if (pathname === '/admin/dashboard') {
+      return { moduleId: null, legalId: null, specialView: 'admin/dashboard' };
+    }
     if (rawHash === 'auth' || rawHash === 'login' || rawHash === 'signin') {
       return { moduleId: null, legalId: null, specialView: 'auth' };
     }
@@ -124,16 +131,32 @@ export default function App() {
   const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
   const [isGuestLimitModalOpen, setIsGuestLimitModalOpen] = useState(false);
 
-  // Sync hash with active view
+  // Sync hash/path with active view
   useEffect(() => {
-    if (activeSpecialView) {
-      window.location.hash = activeSpecialView;
+    if (activeSpecialView === 'admin/login') {
+      if (window.location.pathname !== '/admin') {
+        window.history.replaceState('', document.title, '/admin');
+      }
+    } else if (activeSpecialView) {
+      if (window.location.pathname !== '/') {
+        window.history.replaceState('', document.title, '/#' + activeSpecialView);
+      } else {
+        window.location.hash = activeSpecialView;
+      }
     } else if (activeLegalView) {
-      window.location.hash = activeLegalView;
+      if (window.location.pathname !== '/') {
+        window.history.replaceState('', document.title, '/#' + activeLegalView);
+      } else {
+        window.location.hash = activeLegalView;
+      }
     } else if (activeModuleId) {
-      window.location.hash = activeModuleId;
+      if (window.location.pathname !== '/') {
+        window.history.replaceState('', document.title, '/#' + activeModuleId);
+      } else {
+        window.location.hash = activeModuleId;
+      }
     } else {
-      history.pushState('', document.title, window.location.pathname + window.location.search);
+      history.pushState('', document.title, '/');
     }
   }, [activeModuleId, activeLegalView, activeSpecialView]);
 

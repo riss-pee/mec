@@ -9,7 +9,7 @@ test.describe('Home, Games Studio, Course Library, and Auth UI', () => {
 
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /Empowering Your Educational Journey/i })).toBeVisible();
-    await expect(page.locator('img[src="/images/hero-stem.png"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Hero slide 1: Games Studio/i })).toBeVisible();
     await expect(page.locator('nav.retro-dock')).toHaveCount(0);
     await expect(page.getByText('For Groups')).toHaveCount(0);
     await expect(page.getByText('Key supporters')).toHaveCount(0);
