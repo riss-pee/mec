@@ -33,13 +33,13 @@ test.describe('Zirna STEM Studio — Authentication, RBAC & Persistence Suite', 
       await guestBtn.click();
     }
 
-    // Verify user can launch a module as guest
-    const firstModuleBtn = page.getByRole('button', { name: /Launch Game/i }).first();
-    await expect(firstModuleBtn).toBeVisible();
-    await firstModuleBtn.click();
+    // Verify a guest can open Games Studio and launch a module
+    await page.getByRole('button', { name: /Open Games Studio/i }).first().click();
+    await expect(page.getByRole('heading', { name: /Featured STEM Modules/i })).toBeVisible();
+    await page.getByText('Play Game').first().click();
 
-    // Verify module is loaded
-    await expect(page.getByText('Hub Overview').first()).toBeVisible();
+    // Verify the module header provides a route back to Games Studio
+    await expect(page.locator('header').getByRole('button', { name: /Games Studio/i })).toBeVisible();
   });
 
   test('should render administrator login portal with security warning and role boundary', async ({ page }) => {

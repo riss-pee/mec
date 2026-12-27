@@ -1,4 +1,9 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+async function openGamesStudio(page: Page) {
+  await page.getByRole('button', { name: /Open Games Studio/i }).first().click();
+  await expect(page.getByRole('heading', { name: /Featured STEM Modules/i })).toBeVisible();
+}
 
 test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
   test.beforeEach(async ({ page }) => {
@@ -10,7 +15,7 @@ test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
     });
   });
 
-  test('should load the Hub with MEC layout, all 7 modules and branding', async ({ page }) => {
+  test('should load the Hub and browse all 7 modules in Games Studio', async ({ page }) => {
     await page.goto('/');
 
     // Check main title is visible
@@ -19,42 +24,43 @@ test.describe('Zirna STEM Studio Hub (MEC Layout) & Navigation Suite', () => {
     // Check MEC navbar brand
     await expect(page.locator('nav').first()).toContainText('ZIRNA STEM STUDIO');
 
-    // Check module cards count (7 interactive workshop cards)
-    const cards = page.locator('.glass-card');
-    await expect(cards).toHaveCount(7);
+    await openGamesStudio(page);
+    await expect(page.locator('h2')).toHaveCount(7);
   });
 
   test('should filter modules by category and search keyword', async ({ page }) => {
     await page.goto('/');
+    await openGamesStudio(page);
 
     // Filter by Fractions
-    await page.getByRole('button', { name: /Fractions & Parts/i }).click();
-    const fractionCards = page.locator('h3:has-text("Fraction")');
+    await page.getByRole('button', { name: 'Fractions', exact: true }).click();
+    const fractionCards = page.locator('h2:has-text("Fraction")');
     await expect(fractionCards).toHaveCount(2);
 
     // Switch back to All Modules before searching
-    await page.getByRole('button', { name: /All Modules/i }).first().click();
+    await page.getByRole('button', { name: 'All Games', exact: true }).click();
 
     // Search filter for optics
-    const searchInput = page.getByPlaceholder('Search in modules...');
+    const searchInput = page.getByPlaceholder('Search modules...');
     await searchInput.fill('optics');
-    await expect(page.locator('h3:has-text("Ray Tracing Optics Lab")')).toBeVisible();
+    await expect(page.locator('h2:has-text("Ray Tracing Optics Lab")')).toBeVisible();
   });
 
-  test('should navigate into a module and return to Hub', async ({ page }) => {
+  test('should navigate into a module and return to Games Studio', async ({ page }) => {
     await page.goto('/');
+    await openGamesStudio(page);
 
-    // Launch Fraction Zirna Playground
-    await page.getByRole('button', { name: /Launch Game/i }).first().click();
+    // Launch the first game
+    await page.getByText('Play Game').first().click();
 
     // Verify module wrapper header is visible
-    await expect(page.locator('header').getByText('Hub Overview')).toBeVisible();
+    await expect(page.locator('header').getByRole('button', { name: /Games Studio/i })).toBeVisible();
 
-    // Click Back to Hub
-    await page.locator('header').getByRole('button', { name: /Hub Overview/i }).click();
+    // Click Back to Games Studio
+    await page.locator('header').getByRole('button', { name: /Games Studio/i }).click();
 
-    // Verify back on Hub
-    await expect(page.locator('h1')).toBeVisible();
+    // Verify back in Games Studio
+    await expect(page.getByRole('heading', { name: /Featured STEM Modules/i })).toBeVisible();
   });
 
   test('should toggle command palette and jump to module', async ({ page }) => {
