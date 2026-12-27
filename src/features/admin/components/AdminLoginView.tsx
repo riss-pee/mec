@@ -36,7 +36,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
 
   const handleDemoAdminLogin = async () => {
     const demoEmail = 'admin@zirnastem.org';
-    const demoPassword = isDevFallback ? 'admin123' : 'ZirnaAdmin!2026';
+    const demoPassword = 'admin123';
     setEmail(demoEmail);
     setPassword(demoPassword);
     setErrorMsg(null);
@@ -190,21 +190,22 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
           </div>
         </form>
 
-        {/* Demo Admin Dashboard Access */}
-        <div className="mt-6 pt-5 border-t border-slate-800 text-center">
-          <div className="text-[11px] font-mono text-slate-500 mb-2">
-            EVALUATION &amp; DEMONSTRATION ACCESS
+        {import.meta.env.DEV && isDevFallback && (
+          <div className="mt-6 pt-5 border-t border-slate-800 text-center">
+            <div className="text-[11px] font-mono text-slate-500 mb-2">
+              EVALUATION &amp; DEMONSTRATION ACCESS
+            </div>
+            <button
+              type="button"
+              disabled={isSubmitting || isLoading}
+              onClick={handleDemoAdminLogin}
+              className="w-full py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Demo Admin Dashboard Access</span>
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={isSubmitting || isLoading}
-            onClick={handleDemoAdminLogin}
-            className="w-full py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <Shield className="w-3.5 h-3.5" />
-            <span>Demo Admin Dashboard Access</span>
-          </button>
-        </div>
+        )}
       </motion.div>
 
       {/* Footer Info */}

@@ -133,7 +133,7 @@ export const AuthModal: React.FC = () => {
 
   const handleDemoTeacherLogin = async () => {
     const demoEmail = 'teacher@zirnastem.org';
-    const demoPassword = isDevFallback ? 'dev-teacher-local' : 'ZirnaTeacher!2026';
+    const demoPassword = 'dev-teacher-local';
     setEmail(demoEmail);
     setPassword(demoPassword);
     setIsSubmitting(true);
@@ -148,8 +148,8 @@ export const AuthModal: React.FC = () => {
   };
 
   const handleDemoStudentLogin = async () => {
-    const demoEmail = isDevFallback ? 'alex@zirnastem.org' : 'student@zirnastem.org';
-    const demoPassword = isDevFallback ? '829410' : 'ZirnaStudent!2026';
+    const demoEmail = 'alex@zirnastem.org';
+    const demoPassword = '829410';
     setEmail(demoEmail);
     setPassword(demoPassword);
     setIsSubmitting(true);
@@ -321,29 +321,31 @@ export const AuthModal: React.FC = () => {
               </button>
             </form>
 
-            <div className="mt-5 pt-4 border-t border-slate-100">
-              <div className="text-[11px] font-semibold text-slate-400 uppercase mb-2">
-                Quick Demo Dashboard Access
+            {import.meta.env.DEV && isDevFallback && (
+              <div className="mt-5 pt-4 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-400 uppercase mb-2">
+                  Quick Demo Dashboard Access
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleDemoTeacherLogin}
+                    className="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors text-center cursor-pointer disabled:opacity-50"
+                  >
+                    Demo Teacher
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleDemoStudentLogin}
+                    className="px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors text-center cursor-pointer disabled:opacity-50"
+                  >
+                    Demo Student
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={handleDemoTeacherLogin}
-                  className="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors text-center cursor-pointer disabled:opacity-50"
-                >
-                  Demo Teacher
-                </button>
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={handleDemoStudentLogin}
-                  className="px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors text-center cursor-pointer disabled:opacity-50"
-                >
-                  Demo Student
-                </button>
-              </div>
-            </div>
+            )}
 
             <div className="mt-4 text-center">
               <button
