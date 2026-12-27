@@ -11,6 +11,26 @@ import { uuid_ossp } from '@electric-sql/pglite/contrib/uuid_ossp';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'supabase/migrations');
 
+async function provisionSupabaseStorage(db) {
+  await db.exec(`
+    CREATE SCHEMA IF NOT EXISTS storage;
+    CREATE TABLE IF NOT EXISTS storage.buckets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      public BOOLEAN NOT NULL DEFAULT false,
+      file_size_limit BIGINT,
+      allowed_mime_types TEXT[]
+    );
+    CREATE TABLE IF NOT EXISTS storage.objects (
+      id UUID PRIMARY KEY,
+      bucket_id TEXT NOT NULL,
+      name TEXT NOT NULL
+    );
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
+  `);
+}
+
 const IDS = {
   superAdmin: '11111111-1111-4111-8111-111111111111',
   admin: '22222222-2222-4222-8222-222222222222',
@@ -123,6 +143,7 @@ async function main() {
     GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
     GRANT USAGE ON SCHEMA realtime TO authenticated, service_role;
   `);
+  await provisionSupabaseStorage(db);
 
   let hasPgcrypto = true;
   try {
@@ -2180,6 +2201,7 @@ async function createMigrationTestDb(upToFile = null) {
     GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
     GRANT USAGE ON SCHEMA realtime TO authenticated, service_role;
   `);
+  await provisionSupabaseStorage(testDb);
 
   await testDb.exec(`
     CREATE OR REPLACE FUNCTION public.gen_salt(type text, iter int DEFAULT 10) RETURNS text AS $$

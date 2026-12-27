@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ShieldCheck, Cookie, Sliders, X, Check, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Cookie, Sliders } from 'lucide-react';
 import { getStoredConsent, saveConsent } from '../../utils/consentManager';
-import { StorageConsentPreferences, LegalViewId } from '../../types/legal';
+import { LegalViewId } from '../../types/legal';
 
 interface CookieConsentBannerProps {
   onOpenPreferences: () => void;
@@ -18,7 +18,6 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
   useEffect(() => {
     const consent = getStoredConsent();
     if (!consent || !consent.hasConsented) {
-      // Small delay for polite, non-jarring appearance
       const timer = setTimeout(() => {
         setIsVisible(true);
       }, 750);
@@ -51,64 +50,61 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
       <motion.aside
         role="region"
         aria-label="Storage and Privacy Consent"
-        initial={{ y: 100, opacity: 0 }}
+        initial={{ y: 80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 100, opacity: 0 }}
-        transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-        className="fixed bottom-16 sm:bottom-5 left-2 right-2 sm:left-auto sm:right-6 sm:max-w-xl z-[60] bg-[#FFFDF5] border-2 sm:border-3 border-black rounded-xl p-3.5 sm:p-6 brutal-shadow-lg font-sans text-slate-900"
+        exit={{ y: 80, opacity: 0 }}
+        transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
+        className="fixed bottom-16 sm:bottom-5 left-3 right-3 sm:left-auto sm:right-6 sm:max-w-lg z-[60] bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-2xl font-sans text-slate-900"
       >
-        <div className="flex items-start gap-2.5 sm:gap-3">
-          <div className="hidden sm:flex w-10 h-10 rounded-lg bg-[#FFD166] border-2 border-black items-center justify-center shrink-0 text-black shadow-[1px_1px_0px_#000]">
-            <Cookie className="w-5 h-5 stroke-[2.2]" />
+        <div className="flex items-start gap-3">
+          <div className="hidden sm:flex w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 items-center justify-center shrink-0 text-emerald-700">
+            <Cookie className="w-5 h-5" />
           </div>
 
           <div className="flex-1 space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-black flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Browser Storage & Privacy Notice</span>
-              </h3>
-            </div>
+            <h3 className="font-semibold text-sm text-slate-900 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <span>Browser Storage &amp; Privacy Notice</span>
+            </h3>
 
-            <p className="text-xs leading-relaxed text-slate-700">
-              ZIRNA STEM STUDIO uses client-side browser storage (<code>localStorage</code>) to save your challenge scores, streaks, and language preferences locally. We do not use tracking or advertising cookies.
+            <p className="text-xs leading-relaxed text-slate-600">
+              We use browser <code className="bg-slate-100 px-1 rounded">localStorage</code> to save your challenge scores, streaks, and language preferences. We do not use advertising cookies.
             </p>
 
-            <div className="flex items-center gap-3 text-[11px] font-mono text-slate-600 pb-1">
+            <div className="flex items-center gap-3 text-[11px] text-slate-500">
               <button
                 onClick={() => onNavigateLegal('cookies')}
-                className="underline hover:text-black font-bold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-black"
+                className="underline hover:text-slate-900 font-medium cursor-pointer"
               >
-                Cookie & Storage Policy
+                Cookie &amp; Storage Policy
               </button>
               <span>•</span>
               <button
                 onClick={() => onNavigateLegal('privacy')}
-                className="underline hover:text-black font-bold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-black"
+                className="underline hover:text-slate-900 font-medium cursor-pointer"
               >
                 Privacy Policy
               </button>
             </div>
 
-            {/* Three Distinct, Equal Options (No Dark Patterns) */}
-            <div className="pt-2 flex flex-wrap items-center gap-2 font-mono text-xs font-bold">
+            <div className="pt-2 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <button
                 onClick={handleAcceptAll}
-                className="retro-btn flex-1 min-w-[120px] px-3.5 py-2 rounded-lg bg-[#06D6A0] hover:bg-[#05b385] border-2 border-black text-black shadow-[2px_2px_0px_#000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black text-center"
+                className="flex-1 min-w-[110px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-transform duration-150 active:scale-[0.98] cursor-pointer text-center"
               >
                 Accept All
               </button>
 
               <button
                 onClick={handleRejectNonEssential}
-                className="retro-btn flex-1 min-w-[140px] px-3.5 py-2 rounded-lg bg-white hover:bg-slate-100 border-2 border-black text-black shadow-[2px_2px_0px_#000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black text-center"
+                className="flex-1 min-w-[130px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 transition-colors cursor-pointer text-center"
               >
                 Reject Non-Essential
               </button>
 
               <button
                 onClick={onOpenPreferences}
-                className="retro-btn px-3 py-2 rounded-lg bg-[#FFD166] hover:bg-[#ffc63a] border-2 border-black text-black shadow-[2px_2px_0px_#000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black flex items-center justify-center gap-1.5"
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer"
                 title="Customize specific storage preferences"
                 aria-label="Customize storage preferences"
               >

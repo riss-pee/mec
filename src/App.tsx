@@ -23,6 +23,9 @@ import { StoragePreferencesModal } from './components/legal/StoragePreferencesMo
 import { useAuth } from './features/auth/AuthContext';
 import { AuthModal } from './features/auth/components/AuthModal';
 import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
+import { IframeGamePlayer } from './components/IframeGamePlayer';
+const CourseLibraryView = lazy(() => import('./features/courses/components/CourseLibraryView').then((m) => ({ default: m.CourseLibraryView })));
+const GamesLibraryView = lazy(() => import('./features/games/components/GamesLibraryView').then((m) => ({ default: m.GamesLibraryView })));
 const AuthPageView = lazy(() => import('./features/auth/components/AuthPageView').then((m) => ({ default: m.AuthPageView })));
 import { ProfileCustomizationModal } from './features/auth/components/ProfileCustomizationModal';
 import { GuestLimitModal } from './features/guest/components/GuestLimitModal';
@@ -68,7 +71,7 @@ const LEGAL_ROUTES: Record<string, LegalViewId> = {
   'data-deletion': 'data-deletion',
 };
 
-type SpecialView = 'dashboard' | 'classroom' | 'teacher' | 'admin' | 'admin/login' | 'admin/dashboard' | 'auth' | null;
+type SpecialView = 'dashboard' | 'classroom' | 'teacher' | 'courses' | 'games' | 'admin' | 'admin/login' | 'admin/dashboard' | 'auth' | null;
 
 export default function App() {
   const {
@@ -98,7 +101,10 @@ export default function App() {
     if (rawHash === 'admin' || rawHash === 'admin/dashboard' || rawHash === 'admin-dashboard') {
       return { moduleId: null, legalId: null, specialView: 'admin/dashboard' };
     }
-    if (rawHash === 'dashboard' || rawHash === 'classroom' || rawHash === 'teacher') {
+    if (rawHash === 'games' || rawHash.startsWith('games?')) {
+      return { moduleId: null, legalId: null, specialView: 'games' as SpecialView };
+    }
+    if (rawHash === 'dashboard' || rawHash === 'classroom' || rawHash === 'teacher' || rawHash === 'courses') {
       return { moduleId: null, legalId: null, specialView: rawHash as SpecialView };
     }
     if (rawHash && LEGAL_ROUTES[rawHash]) {
@@ -147,7 +153,11 @@ export default function App() {
         setActiveSpecialView('admin/dashboard');
         setActiveModuleId(null);
         setActiveLegalView(null);
-      } else if (hash === 'dashboard' || hash === 'classroom' || hash === 'teacher') {
+      } else if (hash === 'games' || hash.startsWith('games?')) {
+        setActiveSpecialView('games');
+        setActiveModuleId(null);
+        setActiveLegalView(null);
+      } else if (hash === 'dashboard' || hash === 'classroom' || hash === 'teacher' || hash === 'courses') {
         setActiveSpecialView(hash as SpecialView);
         setActiveModuleId(null);
         setActiveLegalView(null);
@@ -211,12 +221,13 @@ export default function App() {
         }
         if (activeModuleId !== null) {
           setActiveModuleId(null);
-          toast.info('Returned to Hub Overview');
+          setActiveSpecialView('games');
+          toast.info('Returned to Featured STEM Modules & Games');
           return;
         }
       }
 
-      if (!activeLegalView && !activeSpecialView && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!activeLegalView && activeSpecialView === 'games' && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const found = MODULES_REGISTRY.find((m) => m.shortcut === e.key);
         if (found) {
           setActiveModuleId(found.id);
@@ -242,6 +253,13 @@ export default function App() {
     setActiveLegalView(null);
     setActiveModuleId(null);
     setActiveSpecialView(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackToGames = () => {
+    setActiveLegalView(null);
+    setActiveModuleId(null);
+    setActiveSpecialView('games');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -287,6 +305,29 @@ export default function App() {
 
   const activeModule = MODULES_REGISTRY.find((m) => m.id === activeModuleId) || null;
   const ActiveComponent = activeModuleId ? MODULE_COMPONENTS[activeModuleId] : null;
+
+  // Standalone iframe embed mode (?embed=<moduleId>)
+  const embedModuleId =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('embed')
+      : null;
+  const EmbedComponent = embedModuleId ? MODULE_COMPONENTS[embedModuleId] : null;
+
+  if (embedModuleId && EmbedComponent) {
+    return (
+      <div className="min-h-screen bg-[#F5F5F0] text-slate-900 flex flex-col font-sans">
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center min-h-screen">
+              <div className="w-8 h-8 border-3 border-black border-t-[#FFD166] rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <EmbedComponent />
+        </Suspense>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F5F5F0] text-slate-900 flex flex-col font-sans selection:bg-[#FFD166] selection:text-black">
@@ -388,6 +429,42 @@ export default function App() {
               )}
             </ProtectedRoute>
           </motion.div>
+        ) : activeSpecialView === 'games' ? (
+          <motion.div
+            key="games-view"
+            initial={{ opacity: 0, scale: 0.985, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.99, y: -8 }}
+            transition={{ duration: 0.35, ease: [0.23, 1, 0.32, 1] }}
+            className="flex-1"
+          >
+            <GamesLibraryView
+              initialCategory={
+                (new URLSearchParams(window.location.hash.split('?')[1] || '').get('category') as
+                  | 'all'
+                  | 'fractions'
+                  | 'geometry'
+                  | 'arithmetic'
+                  | 'physics') || 'all'
+              }
+              onSelectModule={handleSelectModule}
+              onBackToHub={handleBackToHub}
+            />
+          </motion.div>
+        ) : activeSpecialView === 'courses' ? (
+          <motion.div
+            key="courses-view"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.15 }}
+            className="flex-1"
+          >
+            <CourseLibraryView
+              onSelectModule={handleSelectModule}
+              onBackToHub={handleBackToHub}
+            />
+          </motion.div>
         ) : activeSpecialView === 'classroom' ? (
           <motion.div
             key="classroom-view"
@@ -476,23 +553,20 @@ export default function App() {
           >
             <ModuleWrapper
               module={activeModule}
-              onBackToHub={handleBackToHub}
+              onBackToHub={handleBackToGames}
               onSwitchModule={handleSelectModule}
               onNavigateLegal={handleNavigateLegal}
               onOpenStoragePreferences={() => setIsPreferencesOpen(true)}
             >
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center min-h-[60vh]">
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-8 h-8 border-3 border-black border-t-[#FFD166] rounded-full animate-spin" />
-                      <div className="text-xs font-mono font-bold text-black">Opening {activeModule.title}...</div>
-                    </div>
-                  </div>
-                }
-              >
-                <ActiveComponent />
-              </Suspense>
+              <IframeGamePlayer
+                key={activeModule.id}
+                gameId={activeModule.id}
+                title={activeModule.title}
+                onOpenCourses={() => {
+                  setActiveModuleId(null);
+                  setActiveSpecialView('courses');
+                }}
+              />
             </ModuleWrapper>
           </motion.div>
         ) : (
@@ -519,11 +593,11 @@ export default function App() {
         </AnimatePresence>
       </Suspense>
 
-      {/* Floating Retro Tactical Navigation Dock */}
-      {!activeLegalView && !activeSpecialView && (
+      {/* Floating Tactical Navigation Dock — shown on the separated Games screen & inside active games */}
+      {!activeLegalView && (activeSpecialView === 'games' || activeModuleId !== null) && (
         <NavigationDock
           activeModule={activeModuleId}
-          onSelectModule={handleSelectModule}
+          onSelectModule={(id) => (id ? handleSelectModule(id) : handleBackToGames())}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         />
       )}

@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { 
-  Home, 
-  PieChart, 
-  Grid3X3, 
-  FlipHorizontal2, 
-  Calculator, 
-  Crosshair, 
-  Sun, 
+import {
+  Home,
+  PieChart,
+  Grid3X3,
+  FlipHorizontal2,
+  Calculator,
+  Crosshair,
+  Sun,
   Car,
-  Search
+  Search,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { MODULES_REGISTRY } from '../data/modulesRegistry';
 
@@ -35,6 +37,24 @@ export const NavigationDock: React.FC<NavigationDockProps> = ({
   onSelectModule,
   onOpenCommandPalette,
 }) => {
+  const [isCollapsed, setIsCollapsed] = useState(false);
+
+  if (isCollapsed) {
+    return (
+      <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-6 z-50 pointer-events-none">
+        <button
+          type="button"
+          onClick={() => setIsCollapsed(false)}
+          className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border-2 border-black bg-[#FFFDF5] text-black text-xs font-mono font-bold shadow-[3px_3px_0px_#000] hover:bg-[#FFD166] cursor-pointer"
+          aria-label="Expand quick module dock"
+        >
+          <ChevronUp className="w-3.5 h-3.5" />
+          <span>Dock</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed bottom-3 sm:bottom-5 md:bottom-6 inset-x-0 z-50 px-2 sm:px-4 flex justify-center pointer-events-none">
       <motion.nav
@@ -44,10 +64,10 @@ export const NavigationDock: React.FC<NavigationDockProps> = ({
         aria-label="Quick module dock"
         className="pointer-events-auto retro-dock max-w-full px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl flex items-center gap-1 sm:gap-2 border-2 sm:border-3 border-black bg-[#FFFDF5] shadow-[3px_3px_0px_#000] sm:shadow-[5px_5px_0px_#000]"
       >
-        {/* Hub / Home button */}
+        {/* Games Studio button */}
         <DockItem
           icon={Home}
-          label="Hub Overview"
+          label="Games Studio"
           shortcut="Esc"
           isActive={activeModule === null}
           onClick={() => onSelectModule(null)}
@@ -83,6 +103,16 @@ export const NavigationDock: React.FC<NavigationDockProps> = ({
           onClick={onOpenCommandPalette}
           color="#E2E8F0"
         />
+
+        <button
+          type="button"
+          onClick={() => setIsCollapsed(true)}
+          className="p-1.5 rounded-lg hover:bg-black/10 text-slate-700 cursor-pointer"
+          title="Minimize dock"
+          aria-label="Minimize quick module dock"
+        >
+          <ChevronDown className="w-4 h-4" />
+        </button>
       </motion.nav>
     </div>
   );

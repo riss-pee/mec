@@ -39,26 +39,26 @@ export const LegalPageLayout: React.FC<LegalPageLayoutProps> = ({
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F5F0] text-slate-900 font-sans selection:bg-[#FFD166] selection:text-black">
-      {/* Sticky Tactical Header */}
-      <header className="sticky top-0 z-30 bg-[#FFFDF5] border-b-3 border-black px-4 sm:px-8 py-3.5 shadow-sm">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
+      {/* Sticky Header */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 shadow-xs">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               onClick={onBackToHub}
-              className="retro-btn flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-[#FFF9E6] border-2 border-black text-xs font-mono font-bold text-black shadow-[2px_2px_0px_#000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"
-              aria-label="Return to ZIRNA Hub Overview"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+              aria-label="Return to Home"
             >
-              <ArrowLeft className="w-4 h-4 stroke-[2.5]" />
-              <span>Back to Hub</span>
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Home</span>
             </button>
-            <div className="h-5 w-px bg-slate-300 hidden sm:block" />
+            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
             <div className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded bg-[#FFD166] border border-black flex items-center justify-center text-black font-black text-xs font-mono">
-                Z
+              <span className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center text-white font-bold text-xs">
+                MEC
               </span>
-              <span className="font-mono text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Legal & Compliance Center
+              <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                Legal &amp; Compliance Center
               </span>
             </div>
           </div>

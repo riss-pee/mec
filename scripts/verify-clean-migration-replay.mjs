@@ -3,7 +3,7 @@
  *
  * Proves CRITICAL-02: Every migration in supabase/migrations/ replays cleanly in strict
  * chronological order against a completely empty PostgreSQL 16 database with ONLY
- * Supabase base roles, minimal auth/realtime schemas, and pgcrypto — ZERO schema shims.
+ * Supabase base roles, minimal auth/realtime/storage schemas, and pgcrypto — ZERO schema shims.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ async function main() {
     console.log(`Target Database: ${verRes.rows[0].db_name}`);
     console.log(`PostgreSQL Version: ${verRes.rows[0].version}\n`);
 
-    // Provision Supabase baseline environment (extensions, base roles, auth & realtime schemas)
+    // Provision Supabase baseline environment (extensions, base roles, auth, realtime, and storage schemas)
     await client.query(`
       CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
@@ -73,8 +73,25 @@ async function main() {
         SELECT NULLIF(current_setting('realtime.topic', true), '');
       $$ LANGUAGE sql STABLE;
 
+      -- Supabase Storage provides these relations; migrations configure their contents and policies.
+      CREATE SCHEMA IF NOT EXISTS storage;
+      CREATE TABLE IF NOT EXISTS storage.buckets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        public BOOLEAN NOT NULL DEFAULT false,
+        file_size_limit BIGINT,
+        allowed_mime_types TEXT[]
+      );
+      CREATE TABLE IF NOT EXISTS storage.objects (
+        id UUID PRIMARY KEY,
+        bucket_id TEXT NOT NULL,
+        name TEXT NOT NULL
+      );
+      ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+
       GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
       GRANT USAGE ON SCHEMA realtime TO authenticated, service_role;
+      GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
       GRANT SELECT, INSERT ON realtime.messages TO authenticated;
     `);
 

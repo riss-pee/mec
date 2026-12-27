@@ -32,7 +32,7 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
       id="site-footer" 
       role="contentinfo" 
       aria-label="Site and Governance Footer"
-      className="bg-[#0b1a30] text-slate-300 border-t-3 border-black pt-14 pb-12 px-4 sm:px-8 font-sans select-none"
+      className="bg-slate-950 text-slate-300 border-t border-slate-800 pt-14 pb-12 px-4 sm:px-8 font-sans select-none"
     >
       <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10 pb-12 border-b border-slate-800">
         
@@ -40,24 +40,16 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
             COL 1: BRAND, MISSION & ORGANIZATIONAL IDENTITY
             ============================================================ */}
         <div className="space-y-4">
-          <div className="flex items-center gap-2.5 text-white font-black text-lg">
-            <span className="w-8 h-8 rounded bg-[#06D6A0] border border-black flex items-center justify-center text-black font-mono font-bold text-xs shadow-[1px_1px_0px_#000]">
-              Z
+          <div className="flex items-center gap-2.5 text-white font-bold text-lg">
+            <span className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white font-bold text-xs">
+              MEC
             </span>
-            <span className="font-sans tracking-tight">ZIRNA STEM STUDIO</span>
+            <span className="font-sans tracking-tight">Mizoram Education Centre</span>
           </div>
 
           <p className="text-xs text-slate-400 font-medium leading-relaxed font-sans">
             {t.footer.missionDesc}
           </p>
-
-          <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px] font-mono text-slate-400">
-            <div className="flex items-center gap-1.5 text-emerald-400 font-bold">
-              <ShieldCheck className="w-4 h-4" />
-              <span>{t.footer.zeroSurveillance}</span>
-            </div>
-            <div>{t.footer.zeroSurveillanceDesc}</div>
-          </div>
 
           {/* Clean Entity Badge — No raw development brackets */}
           <div className="pt-2 text-[11px] font-mono text-slate-400 space-y-1">
