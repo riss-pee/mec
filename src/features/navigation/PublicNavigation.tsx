@@ -30,15 +30,15 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className="flex items-center gap-3 cursor-pointer min-w-0"
         >
-          <div className="w-9 h-9 shrink-0 rounded-lg bg-emerald-600 flex items-center justify-center font-bold text-white text-sm tracking-tight shadow-xs">
+          <div className="w-9 h-9 shrink-0 rounded-lg bg-[#0D9488] flex items-center justify-center font-bold text-white text-sm tracking-tight shadow-xs">
             MEC
           </div>
           <div className="min-w-0">
-            <div className="text-sm sm:text-base font-bold tracking-tight text-slate-900 leading-tight truncate">
+            <div className="text-sm sm:text-base font-bold tracking-tight text-[#134E4A] leading-tight truncate">
               {t.nav.brandTitle}
             </div>
             <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] inline-block shrink-0" />
               <span className="truncate">{t.nav.brandSubtitle}</span>
             </div>
           </div>
@@ -192,7 +192,7 @@ export const PublicNavigation: React.FC<PublicNavigationProps> = ({
 
           <button
             onClick={() => openAuthModal('sign-up')}
-            className="px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm transition-transform duration-150 active:scale-[0.98] cursor-pointer shadow-xs"
+            className="px-3.5 py-1.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white font-semibold text-xs sm:text-sm transition-transform duration-150 active:scale-[0.98] cursor-pointer shadow-xs"
           >
             Sign Up
           </button>

@@ -131,16 +131,36 @@ export const AuthModal: React.FC = () => {
     enterAsGuest(guestNickname.trim() || undefined);
   };
 
-  const fillDemoTeacher = () => {
-    if (!import.meta.env.DEV || !isDevFallback) return;
-    setEmail('teacher@zirnastem.org');
-    setPassword('dev-teacher-local');
+  const handleDemoTeacherLogin = async () => {
+    const demoEmail = 'teacher@zirnastem.org';
+    const demoPassword = isDevFallback ? 'dev-teacher-local' : 'ZirnaTeacher!2026';
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+    setIsSubmitting(true);
+    try {
+      await signIn({ email: demoEmail, password: demoPassword });
+      window.location.hash = 'teacher';
+    } catch {
+      // Error handled in context
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const fillDemoStudent = () => {
-    if (!import.meta.env.DEV || !isDevFallback) return;
-    setEmail('alex@zirnastem.org');
-    setPassword('829410');
+  const handleDemoStudentLogin = async () => {
+    const demoEmail = isDevFallback ? 'alex@zirnastem.org' : 'student@zirnastem.org';
+    const demoPassword = isDevFallback ? '829410' : 'ZirnaStudent!2026';
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+    setIsSubmitting(true);
+    try {
+      await signIn({ email: demoEmail, password: demoPassword });
+      window.location.hash = 'dashboard';
+    } catch {
+      // Error handled in context
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -301,29 +321,29 @@ export const AuthModal: React.FC = () => {
               </button>
             </form>
 
-            {import.meta.env.DEV && isDevFallback && (
-              <div className="mt-5 pt-4 border-t border-slate-100">
-                <div className="text-[11px] font-semibold text-slate-400 uppercase mb-2">
-                  Offline Dev Demo Accounts
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={fillDemoTeacher}
-                    className="px-2 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 transition-colors text-center cursor-pointer"
-                  >
-                    Fill Teacher
-                  </button>
-                  <button
-                    type="button"
-                    onClick={fillDemoStudent}
-                    className="px-2 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition-colors text-center cursor-pointer"
-                  >
-                    Fill Student
-                  </button>
-                </div>
+            <div className="mt-5 pt-4 border-t border-slate-100">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase mb-2">
+                Quick Demo Dashboard Access
               </div>
-            )}
+              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleDemoTeacherLogin}
+                  className="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors text-center cursor-pointer disabled:opacity-50"
+                >
+                  Demo Teacher
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleDemoStudentLogin}
+                  className="px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors text-center cursor-pointer disabled:opacity-50"
+                >
+                  Demo Student
+                </button>
+              </div>
+            </div>
 
             <div className="mt-4 text-center">
               <button

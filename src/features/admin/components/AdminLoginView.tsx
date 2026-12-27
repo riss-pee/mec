@@ -34,11 +34,26 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
     }
   };
 
-  const handleFillDemoAdmin = () => {
-    if (!import.meta.env.DEV || !isDevFallback) return;
-    setEmail('admin@zirnastem.org');
-    setPassword('admin123');
+  const handleDemoAdminLogin = async () => {
+    const demoEmail = 'admin@zirnastem.org';
+    const demoPassword = isDevFallback ? 'admin123' : 'ZirnaAdmin!2026';
+    setEmail(demoEmail);
+    setPassword(demoPassword);
     setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      await adminSignIn({ email: demoEmail, password: demoPassword });
+      toast.success('Signed in with Admin Demo account.');
+      onSuccess();
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Demo admin login failed. Ensure admin@zirnastem.org has role = "admin" in Supabase profiles.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -175,21 +190,21 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
           </div>
         </form>
 
-        {/* Demo Fast-fill Shortcut (Strictly Offline Dev Only) */}
-        {import.meta.env.DEV && isDevFallback && (
-          <div className="mt-6 pt-5 border-t border-slate-800 text-center">
-            <div className="text-[11px] font-mono text-slate-500 mb-2">
-              EVALUATION & DEMONSTRATION ACCESS
-            </div>
-            <button
-              type="button"
-              onClick={handleFillDemoAdmin}
-              className="w-full py-2 px-3 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-300 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <span>⚡ Auto-fill Owner Admin Demo Credentials</span>
-            </button>
+        {/* Demo Admin Dashboard Access */}
+        <div className="mt-6 pt-5 border-t border-slate-800 text-center">
+          <div className="text-[11px] font-mono text-slate-500 mb-2">
+            EVALUATION &amp; DEMONSTRATION ACCESS
           </div>
-        )}
+          <button
+            type="button"
+            disabled={isSubmitting || isLoading}
+            onClick={handleDemoAdminLogin}
+            className="w-full py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>Demo Admin Dashboard Access</span>
+          </button>
+        </div>
       </motion.div>
 
       {/* Footer Info */}

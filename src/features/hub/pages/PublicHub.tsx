@@ -1,18 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
-  ArrowRight,
+  ArrowUpRight,
   BookOpen,
-  Calculator,
-  Compass,
+  ChevronLeft,
+  ChevronRight,
   Gamepad2,
   GraduationCap,
-  PieChart,
   PlayCircle,
-  Sparkles,
-  Users,
-  Clock,
-  CheckCircle2,
 } from 'lucide-react';
 import { LegalViewId } from '../../../types/legal';
 import { useAuth } from '../../auth/AuthContext';
@@ -32,28 +27,34 @@ interface PublicHubProps {
 
 const HERO_SLIDES = [
   {
-    eyebrow: 'Mizoram Education Centre • STEM Studio',
+    id: 'journey',
     title: 'Empowering Your Educational Journey',
     subtitle:
-      'Discover interactive STEM games, structured video courses, and bilingual learning labs built for curious minds.',
+      'Interactive STEM games, structured video lectures, and bilingual learning labs built for clarity and curiosity.',
     ctaLabel: 'Explore Interactive Games',
-    ctaHash: 'games',
+    ctaTarget: 'games',
+    image: '/images/dest-games.png',
+    destinationLabel: 'Games Studio',
   },
   {
-    eyebrow: 'Hands-on Visual Learning',
-    title: 'Master Math & Physics by Doing',
+    id: 'doing',
+    title: 'Master Math and Physics by Doing',
     subtitle:
-      'Visualize fractions, axial symmetry, Japanese Soroban mental math, and real-time ray optics in one place.',
+      'Manipulate fractions, axial symmetry, Soroban mental math, and real-time ray optics directly in your browser.',
     ctaLabel: 'Browse Course Library',
-    ctaHash: 'courses',
+    ctaTarget: 'courses',
+    image: '/images/dest-optics.png',
+    destinationLabel: 'Ray Optics & Labs',
   },
   {
-    eyebrow: 'Classroom & Exam Ready',
+    id: 'schedule',
     title: 'Learn on Your Schedule, Anywhere',
     subtitle:
-      'Switch seamlessly between English and Mizo, watch video lectures, and join live classroom team challenges.',
+      'Switch seamlessly between English and Mizo, follow guided video courses, and track your progress across devices.',
     ctaLabel: 'Create Free Account',
-    ctaHash: 'auth',
+    ctaTarget: 'auth',
+    image: '/images/dest-courses.png',
+    destinationLabel: 'Course Library',
   },
 ];
 
@@ -61,42 +62,26 @@ const PLAYABLE_DOMAINS = [
   {
     id: 'fractions',
     title: 'Fractions & Visual Ratios',
-    description:
-      'Slice pies, shade custom grids, and convert between fractions, decimals, and percentages.',
-    examples: 'Fraction Zirna Playground • Fraction Grid MIZO',
-    accentText: 'text-emerald-700',
-    accentBg: 'bg-emerald-50',
-    icon: PieChart,
+    summary: 'Visual pie cutters, custom grids, decimals, and percentages.',
+    modules: 'Fraction Zirna Playground, Fraction Grid MIZO',
   },
   {
     id: 'geometry',
     title: 'Geometry & Spatial Puzzles',
-    description:
-      'Master horizontal, vertical, and diagonal symmetry reflections plus Cartesian coordinate defense.',
-    examples: 'Symmetry Mirror Match • Coordinate Cannon Defense',
-    accentText: 'text-indigo-700',
-    accentBg: 'bg-indigo-50',
-    icon: Compass,
+    summary: 'Axial reflections across 30 levels and Cartesian vector defense.',
+    modules: 'Symmetry Mirror Match, Coordinate Cannon Defense',
   },
   {
     id: 'arithmetic',
     title: 'Arithmetic & Mental Math',
-    description:
-      'Build rapid calculation fluency with a tactile Japanese Soroban abacus and integer number lines.',
-    examples: 'Interactive Abacus Studio • Number Line Cruiser',
-    accentText: 'text-orange-700',
-    accentBg: 'bg-orange-50',
-    icon: Calculator,
+    summary: 'Classical Japanese Soroban abacus and integer number lines.',
+    modules: 'Interactive Abacus Studio, Number Line Cruiser',
   },
   {
     id: 'physics',
     title: 'Physics & Ray Optics',
-    description:
-      'Experiment with Snell’s Law refraction, concave and convex lenses, mirrors, and focal lengths.',
-    examples: 'Optics Lab & Ray Sandbox',
-    accentText: 'text-sky-700',
-    accentBg: 'bg-sky-50',
-    icon: Sparkles,
+    summary: 'Snell’s Law refraction, concave/convex lenses, and mirrors.',
+    modules: 'Optics Lab & Ray Sandbox',
   },
 ];
 
@@ -115,8 +100,8 @@ export const PublicHub: React.FC<PublicHubProps> = () => {
 
   const currentHero = HERO_SLIDES[activeSlide];
 
-  const handleOpenGames = () => {
-    window.location.hash = 'games';
+  const handleOpenGames = (category?: string) => {
+    window.location.hash = category ? `games?category=${category}` : 'games';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -126,274 +111,371 @@ export const PublicHub: React.FC<PublicHubProps> = () => {
   };
 
   return (
-    <div className="bg-white text-slate-900">
-      {/* 1. Hero Section with Picture */}
-      <section
-        onMouseEnter={() => setIsHeroPaused(true)}
-        onMouseLeave={() => setIsHeroPaused(false)}
-        onFocus={() => setIsHeroPaused(true)}
-        onBlur={() => setIsHeroPaused(false)}
-        className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white"
-      >
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-16 sm:py-24">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-            <motion.div
-              key={activeSlide}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35, ease: [0.23, 1, 0.32, 1] }}
-              className="lg:col-span-7"
-            >
-              <p className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-emerald-300 mb-3">
-                {currentHero.eyebrow}
-              </p>
-              <h1 className="text-4xl sm:text-5xl font-bold tracking-tight leading-[1.15] text-white">
-                {currentHero.title}
-              </h1>
-              <p className="mt-5 text-base sm:text-lg text-slate-200 leading-relaxed max-w-2xl">
-                {currentHero.subtitle}
-              </p>
+    <div className="bg-white text-[#134E4A] selection:bg-[#CCFBF1] selection:text-[#134E4A]">
+      {/* 1. Hero Carousel Card (Blinds + Subtle Ken Burns Zoom + Background Images) */}
+      <section className="bg-[#F0FDFA] py-6 sm:py-10 px-4 sm:px-8 border-b border-teal-100">
+        <div
+          onMouseEnter={() => setIsHeroPaused(true)}
+          onMouseLeave={() => setIsHeroPaused(false)}
+          onFocus={() => setIsHeroPaused(true)}
+          onBlur={() => setIsHeroPaused(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowRight') {
+              setActiveSlide((prev) => (prev + 1) % HERO_SLIDES.length);
+            } else if (e.key === 'ArrowLeft') {
+              setActiveSlide((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length);
+            }
+          }}
+          className="relative max-w-7xl mx-auto rounded-3xl overflow-hidden bg-[#082220] text-white border border-[#115E59] shadow-[0_24px_60px_-15px_rgba(8,34,32,0.45)]"
+        >
+          {/* Crossfading + Ken Burns Zooming Background Images */}
+          <AnimatePresence mode="sync">
+            <motion.img
+              key={`hero-bg-${currentHero.id}`}
+              src={currentHero.image}
+              alt={currentHero.title}
+              initial={{ opacity: 0, scale: 1.0 }}
+              animate={{ opacity: 0.55, scale: 1.07 }}
+              exit={{ opacity: 0 }}
+              transition={{
+                opacity: { duration: 0.65, ease: 'easeOut' },
+                scale: { duration: 6.2, ease: 'easeOut' },
+              }}
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover will-change-transform"
+            />
+          </AnimatePresence>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <button
-                  onClick={() => {
-                    if (currentHero.ctaHash === 'auth') {
-                      openAuthModal('sign-up');
-                    } else {
-                      window.location.hash = currentHero.ctaHash;
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-transform duration-150 active:scale-[0.98] cursor-pointer shadow-sm"
-                >
-                  <span>{currentHero.ctaLabel}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+          {/* Readability scrim */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#061A19]/95 via-[#061A19]/80 to-[#061A19]/35" />
 
-                <button
-                  onClick={handleOpenCourses}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm transition-transform duration-150 active:scale-[0.98] cursor-pointer"
-                >
-                  <PlayCircle className="w-4 h-4 text-emerald-300" />
-                  <span>Course Library</span>
-                </button>
-              </div>
-
-              {/* Slide Dots */}
-              <div className="mt-8 flex items-center gap-2">
-                {HERO_SLIDES.map((_, idx) => (
-                  <button
-                    key={idx}
-                    aria-label={`Hero slide ${idx + 1}`}
-                    onClick={() => setActiveSlide(idx)}
-                    className={`h-2 rounded-full transition-all duration-200 cursor-pointer ${
-                      activeSlide === idx ? 'w-8 bg-emerald-400' : 'w-2 bg-white/30 hover:bg-white/50'
-                    }`}
-                  />
-                ))}
-              </div>
-            </motion.div>
-
-            {/* Hero Picture */}
-            <div className="lg:col-span-5">
-              <div className="rounded-3xl overflow-hidden border border-white/15 shadow-2xl bg-slate-900/50">
-                <img
-                  src="/images/hero-stem.png"
-                  alt="Interactive STEM fractions, ray optics, and geometry learning studio"
-                  className="w-full h-auto object-cover block"
-                />
-              </div>
-            </div>
+          {/* Staggered Vertical Blinds / Stripe Reveal across the Carousel Card */}
+          <div
+            key={`hero-blinds-${currentHero.id}`}
+            className="pointer-events-none absolute inset-0 z-10 flex"
+          >
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((stripe) => (
+              <motion.div
+                key={stripe}
+                initial={{ scaleX: 1 }}
+                animate={{ scaleX: 0 }}
+                transition={{
+                  duration: 0.52,
+                  delay: stripe * 0.04,
+                  ease: [0.23, 1, 0.32, 1],
+                }}
+                style={{ transformOrigin: 'right center' }}
+                className="h-full flex-1 bg-[#061A19]"
+              />
+            ))}
           </div>
 
-          {/* Subtle quick-value strip */}
-          <div className="mt-12 pt-8 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-6 text-sm">
-            <div className="flex items-start gap-3">
-              <Gamepad2 className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
-              <div>
-                <h3 className="font-semibold text-white">Interactive Learning</h3>
-                <p className="text-slate-300 text-xs mt-0.5">
-                  Hands-on math and physics games rendered securely in your browser.
-                </p>
+          {/* Carousel Card Foreground Content */}
+          <div className="relative z-20 px-6 sm:px-12 lg:px-16 py-14 sm:py-20">
+            <div className="flex items-start justify-between gap-6">
+              <div className="max-w-3xl">
+                <motion.div
+                  key={`hero-copy-${currentHero.id}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.38, delay: 0.12, ease: [0.23, 1, 0.32, 1] }}
+                >
+                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-bold tracking-[-0.025em] leading-[1.1] text-white">
+                    {currentHero.title}
+                  </h1>
+                  <p className="mt-5 text-base sm:text-lg text-teal-50/85 leading-relaxed max-w-2xl">
+                    {currentHero.subtitle}
+                  </p>
+
+                  <div className="mt-8 flex flex-wrap items-center gap-3.5">
+                    <button
+                      onClick={() => {
+                        if (currentHero.ctaTarget === 'auth') {
+                          openAuthModal('sign-up');
+                        } else if (currentHero.ctaTarget === 'courses') {
+                          handleOpenCourses();
+                        } else {
+                          handleOpenGames();
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#0D9488] hover:bg-[#14B8A6] text-white font-semibold text-sm transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#061A19] cursor-pointer shadow-sm"
+                    >
+                      <span>{currentHero.ctaLabel}</span>
+                      <ArrowUpRight className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        if (currentHero.ctaTarget === 'courses') {
+                          handleOpenGames();
+                        } else {
+                          handleOpenCourses();
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+                    >
+                      {currentHero.ctaTarget === 'courses' ? (
+                        <>
+                          <Gamepad2 className="w-4 h-4 text-[#2DD4BF]" />
+                          <span>Explore Interactive Games</span>
+                        </>
+                      ) : (
+                        <>
+                          <PlayCircle className="w-4 h-4 text-[#2DD4BF]" />
+                          <span>Browse Course Library</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+
+              {/* Prev / Next Carousel Controls */}
+              <div className="hidden sm:flex items-center gap-2 shrink-0 pt-1">
+                <button
+                  type="button"
+                  aria-label="Previous hero slide"
+                  onClick={() =>
+                    setActiveSlide((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)
+                  }
+                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next hero slide"
+                  onClick={() => setActiveSlide((prev) => (prev + 1) % HERO_SLIDES.length)}
+                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
               </div>
             </div>
-            <div className="flex items-start gap-3">
-              <BookOpen className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
-              <div>
-                <h3 className="font-semibold text-white">Video Lectures</h3>
-                <p className="text-slate-300 text-xs mt-0.5">
-                  Free and Pro structured courses taught step by step.
-                </p>
+
+            {/* Slide Switcher Pills */}
+            <div className="mt-10 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {HERO_SLIDES.map((slide, idx) => (
+                  <button
+                    key={slide.id}
+                    aria-label={`Hero slide ${idx + 1}: ${slide.destinationLabel}`}
+                    onClick={() => setActiveSlide(idx)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-200 cursor-pointer ${
+                      activeSlide === idx
+                        ? 'bg-[#2DD4BF] text-[#061A19] font-semibold'
+                        : 'bg-white/10 text-teal-100/80 hover:bg-white/20'
+                    }`}
+                  >
+                    {slide.destinationLabel}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex sm:hidden items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Previous hero slide"
+                  onClick={() =>
+                    setActiveSlide((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)
+                  }
+                  className="w-9 h-9 rounded-full bg-white/10 border border-white/15 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next hero slide"
+                  onClick={() => setActiveSlide((prev) => (prev + 1) % HERO_SLIDES.length)}
+                  className="w-9 h-9 rounded-full bg-white/10 border border-white/15 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
             </div>
-            <div className="flex items-start gap-3">
-              <GraduationCap className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
-              <div>
-                <h3 className="font-semibold text-white">Study Material</h3>
-                <p className="text-slate-300 text-xs mt-0.5">
-                  Aligned with school curricula and bilingual Mizo/English support.
-                </p>
+
+            {/* Grounded Capabilities Row */}
+            <div className="mt-12 pt-8 border-t border-white/15 grid grid-cols-1 sm:grid-cols-3 gap-8 text-sm">
+              <div className="flex items-start gap-3">
+                <Gamepad2 className="w-5 h-5 text-[#2DD4BF] shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="font-semibold text-white">Interactive Learning</h3>
+                  <p className="text-teal-100/75 text-xs mt-1 leading-relaxed">
+                    Hands-on math and physics games rendered securely in your browser.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <BookOpen className="w-5 h-5 text-[#2DD4BF] shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="font-semibold text-white">Video Lectures</h3>
+                  <p className="text-teal-100/75 text-xs mt-1 leading-relaxed">
+                    Free and Pro structured courses taught step by step.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <GraduationCap className="w-5 h-5 text-[#2DD4BF] shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="font-semibold text-white">Bilingual Study Material</h3>
+                  <p className="text-teal-100/75 text-xs mt-1 leading-relaxed">
+                    Aligned with school curricula in both English and Mizo.
+                  </p>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 3. What Games & Courses Can Be Played (No overwhelming full modules grid here!) */}
-      <section id="explore-workshops" className="py-16 sm:py-24 bg-slate-50/70">
+      {/* 2. Explore What You Can Play & Learn (Online Course/E-learning Palette) */}
+      <section id="explore-workshops" className="py-20 sm:py-28 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-            <div>
-              <h2 className="text-3xl font-bold tracking-tight text-slate-900">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-10 border-b border-teal-100">
+            <div className="max-w-2xl">
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-[#134E4A]">
                 Explore What You Can Play &amp; Learn
               </h2>
-              <p className="text-slate-600 mt-2 max-w-2xl">
-                Choose a learning track below or open the dedicated Games Studio when you are ready to play.
+              <p className="text-slate-600 mt-3 text-base leading-relaxed">
+                Select a subject area to jump directly into the Games Studio, or open the Course Library for guided video lectures.
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <button
+              onClick={() => handleOpenGames()}
+              className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#134E4A] hover:bg-[#0F3F3C] text-white text-sm font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer"
+            >
+              <Gamepad2 className="w-4 h-4 text-[#2DD4BF]" />
+              <span>Open Games Studio</span>
+            </button>
+          </div>
+
+          <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            {/* Left: Structured Domain Directory */}
+            <div className="lg:col-span-7 divide-y divide-teal-100 border-y border-teal-100">
+              {PLAYABLE_DOMAINS.map((domain) => (
+                <button
+                  key={domain.id}
+                  type="button"
+                  onClick={() => handleOpenGames(domain.id)}
+                  className="group w-full text-left py-6 flex items-start justify-between gap-6 hover:bg-[#F0FDFA] px-3 -mx-3 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D9488]"
+                >
+                  <div>
+                    <h3 className="text-lg font-semibold text-[#134E4A] group-hover:text-[#0D9488] transition-colors">
+                      {domain.title}
+                    </h3>
+                    <p className="text-sm text-slate-600 mt-1">{domain.summary}</p>
+                    <p className="text-xs font-medium text-slate-500 mt-2">{domain.modules}</p>
+                  </div>
+                  <span className="shrink-0 mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0D9488] group-hover:text-[#0F766E]">
+                    <span>Explore</span>
+                    <ArrowUpRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Right: Featured Course Library Panel */}
+            <div className="lg:col-span-5 bg-[#F0FDFA] border border-[#99F6E4] rounded-2xl p-7 sm:p-8">
+              <div className="w-11 h-11 rounded-xl bg-[#0D9488] text-white flex items-center justify-center mb-5">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <h3 className="text-2xl font-bold tracking-[-0.015em] text-[#134E4A]">
+                Course Library &amp; Video Lectures
+              </h3>
+              <p className="text-sm text-slate-700 mt-2.5 leading-relaxed">
+                Follow structured Free and Pro courses combining teacher-recorded video lectures, progress tracking, and interactive lab challenges.
+              </p>
+
+              <ul className="mt-6 space-y-2.5 text-sm text-[#134E4A]">
+                <li className="flex items-center gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
+                  <span>Free introductory courses and demo video lectures</span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
+                  <span>Automatic lesson completion and progress bar</span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
+                  <span>Clear separation between Free and Paid curriculum</span>
+                </li>
+              </ul>
+
               <button
-                onClick={handleOpenGames}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-transform duration-150 active:scale-[0.98] cursor-pointer"
+                onClick={handleOpenCourses}
+                className="mt-7 w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
-                <Gamepad2 className="w-4 h-4 text-emerald-400" />
-                <span>Open Games Studio</span>
-                <ArrowRight className="w-4 h-4" />
+                <span>Browse Courses</span>
+                <ArrowUpRight className="w-4 h-4" />
               </button>
             </div>
           </div>
-
-          {/* 4 Clean Domain Overview Cards (instead of dumping all 7 modules) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {PLAYABLE_DOMAINS.map((domain) => {
-              const Icon = domain.icon;
-              return (
-                <div
-                  key={domain.id}
-                  onClick={() => {
-                    window.location.hash = `games?category=${domain.id}`;
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="group bg-white rounded-3xl border border-slate-200 p-7 shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className={`w-11 h-11 rounded-2xl ${domain.accentBg} flex items-center justify-center`}>
-                        <Icon className={`w-5 h-5 ${domain.accentText}`} />
-                      </div>
-                      <h3 className={`text-xl font-bold ${domain.accentText}`}>{domain.title}</h3>
-                    </div>
-                    <p className="text-slate-600 text-sm leading-relaxed">{domain.description}</p>
-                  </div>
-
-                  <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-slate-500 font-medium">{domain.examples}</span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-slate-900 group-hover:text-emerald-700">
-                      View Games
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Course Library Banner */}
-          <div className="mt-8 bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center shrink-0">
-                <BookOpen className="w-6 h-6 text-emerald-700" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Course Library &amp; Video Lectures
-                </h3>
-                <p className="text-sm text-slate-600 mt-0.5">
-                  Browse free and paid courses with guided video lectures paired with interactive STEM games.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={handleOpenCourses}
-              className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-transform duration-150 active:scale-[0.98] cursor-pointer"
-            >
-              <span>Browse Courses</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
         </div>
       </section>
 
-      {/* 4. The Learning Experience Section */}
-      <section id="learning-experience" className="py-20 sm:py-28 bg-white">
+      {/* 3. The Learning Experience Section */}
+      <section id="learning-experience" className="py-20 sm:py-28 bg-[#F0FDFA]/60 border-t border-teal-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-8">
           <div className="max-w-2xl mb-14">
-            <h2 className="text-4xl sm:text-5xl font-bold tracking-tight text-slate-900">
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-[#134E4A]">
               The Learning Experience
             </h2>
-            <p className="text-slate-600 mt-3 text-base sm:text-lg">
-              Designed to replace passive memorization with active exploration, instant feedback, and structured mentorship.
+            <p className="text-slate-600 mt-3 text-base leading-relaxed">
+              Built to replace passive memorization with active exploration, instant feedback, and structured mentorship.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-10">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-10 border-t border-teal-200/70 pt-10">
             <div>
-              <div className="w-11 h-11 rounded-2xl bg-emerald-50 flex items-center justify-center mb-5">
-                <CheckCircle2 className="w-5 h-5 text-emerald-700" />
-              </div>
-              <h3 className="text-3xl font-bold text-slate-900 tracking-tight">Learn by doing</h3>
+              <h3 className="text-2xl font-bold text-[#134E4A] tracking-[-0.015em]">Learn by doing</h3>
               <p className="mt-3 text-slate-600 text-sm leading-relaxed">
                 Manipulate fractions, reflections, Soroban beads, and laser rays directly in interactive labs instead of static worksheets.
               </p>
             </div>
 
             <div>
-              <div className="w-11 h-11 rounded-2xl bg-indigo-50 flex items-center justify-center mb-5">
-                <Users className="w-5 h-5 text-indigo-700" />
-              </div>
-              <h3 className="text-3xl font-bold text-slate-900 tracking-tight">Learn with experts</h3>
+              <h3 className="text-2xl font-bold text-[#134E4A] tracking-[-0.015em]">Learn with experts</h3>
               <p className="mt-3 text-slate-600 text-sm leading-relaxed">
                 Follow curated video lectures from educators, join live classroom arenas, and track mastery across every topic.
               </p>
             </div>
 
             <div>
-              <div className="w-11 h-11 rounded-2xl bg-amber-50 flex items-center justify-center mb-5">
-                <Clock className="w-5 h-5 text-amber-700" />
-              </div>
-              <h3 className="text-3xl font-bold text-slate-900 tracking-tight">Learn on your schedule</h3>
+              <h3 className="text-2xl font-bold text-[#134E4A] tracking-[-0.015em]">Learn on your schedule</h3>
               <p className="mt-3 text-slate-600 text-sm leading-relaxed">
-                Self-paced courses and games available 24/7 across desktop and mobile, with progress synced to your account.
+                Self-paced courses and games available anytime across desktop and mobile, with progress synced to your account.
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 5. Learn Skills on the go Banner */}
-      <section className="bg-slate-900 text-white py-20 sm:py-24">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-          <div className="max-w-3xl">
-            <h2 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.1]">
-              Learn Skills on the go. Anytime, Anywhere.
-            </h2>
-            <p className="mt-4 text-slate-300 text-base sm:text-lg max-w-2xl">
-              Create your free learner account in seconds or jump straight into the interactive games studio.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <button
-              onClick={() => openAuthModal('sign-up')}
-              className="px-6 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-transform duration-150 active:scale-[0.98] cursor-pointer"
-            >
-              Get Started Free
-            </button>
-            <button
-              onClick={handleOpenGames}
-              className="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm transition-transform duration-150 active:scale-[0.98] cursor-pointer"
-            >
-              Open Games Studio
-            </button>
+      {/* 4. Learn Skills on the go Executive Banner */}
+      <section className="bg-white border-t border-teal-100 py-16 sm:py-24">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8">
+          <div className="bg-[#F0FDFA] border border-[#99F6E4] rounded-2xl p-8 sm:p-12 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+            <div className="max-w-2xl">
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.02em] leading-[1.15] text-[#134E4A]">
+                Learn Skills on the go. Anytime, Anywhere.
+              </h2>
+              <p className="mt-3 text-slate-700 text-base">
+                Create your free learner account in seconds or jump straight into the interactive games studio.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <button
+                onClick={() => openAuthModal('sign-up')}
+                className="px-6 py-3 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white font-semibold text-sm transition-all duration-150 active:scale-[0.98] cursor-pointer shadow-xs"
+              >
+                Get Started Free
+              </button>
+              <button
+                onClick={() => handleOpenGames()}
+                className="px-6 py-3 rounded-lg bg-[#134E4A] hover:bg-[#0F3F3C] text-white font-semibold text-sm transition-all duration-150 active:scale-[0.98] cursor-pointer"
+              >
+                Open Games Studio
+              </button>
+            </div>
           </div>
         </div>
       </section>
