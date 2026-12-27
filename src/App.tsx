@@ -123,6 +123,12 @@ export default function App() {
     return { moduleId: null, legalId: null, specialView: null };
   };
 
+  const [embedModuleId] = useState<string | null>(() =>
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('embed')
+      : null
+  );
+
   const initial = getInitialRoute();
   const [activeModuleId, setActiveModuleId] = useState<string | null>(initial.moduleId);
   const [activeLegalView, setActiveLegalView] = useState<LegalViewId | null>(initial.legalId);
@@ -131,8 +137,9 @@ export default function App() {
   const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
   const [isGuestLimitModalOpen, setIsGuestLimitModalOpen] = useState(false);
 
-  // Sync hash/path with active view
+  // Sync hash/path with active view (skip in standalone ?embed= iframe mode)
   useEffect(() => {
+    if (embedModuleId) return;
     if (activeSpecialView === 'admin/login') {
       if (window.location.pathname !== '/admin') {
         window.history.replaceState('', document.title, '/admin');
@@ -156,12 +163,13 @@ export default function App() {
         window.location.hash = activeModuleId;
       }
     } else {
-      history.pushState('', document.title, '/');
+      history.pushState('', document.title, '/' + window.location.search);
     }
-  }, [activeModuleId, activeLegalView, activeSpecialView]);
+  }, [activeModuleId, activeLegalView, activeSpecialView, embedModuleId]);
 
   // Listen for hash changes
   useEffect(() => {
+    if (embedModuleId) return;
     const handleHashChange = () => {
       const hash = window.location.hash.replace('#', '').trim();
       if (hash === 'auth' || hash === 'login' || hash === 'signin') {
@@ -330,10 +338,6 @@ export default function App() {
   const ActiveComponent = activeModuleId ? MODULE_COMPONENTS[activeModuleId] : null;
 
   // Standalone iframe embed mode (?embed=<moduleId>)
-  const embedModuleId =
-    typeof window !== 'undefined'
-      ? new URLSearchParams(window.location.search).get('embed')
-      : null;
   const EmbedComponent = embedModuleId ? MODULE_COMPONENTS[embedModuleId] : null;
 
   if (embedModuleId && EmbedComponent) {
