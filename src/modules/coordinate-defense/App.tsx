@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { emitGameEventToParent } from '../../utils/gameBridge';
 import {
   GameMode,
   Target,
@@ -460,6 +461,13 @@ export default function App() {
         if (remaining.length === 0 && level !== 'teacher_editor') {
           soundManager.playVictory();
           setLevelWon(true);
+          emitGameEventToParent({
+            moduleId: 'coordinate-defense',
+            activityName: 'Coordinate Defense Victory',
+            score: score + points,
+            maxScore: Math.max(100, score + points),
+            completed: true,
+          });
         }
       }
     } else {

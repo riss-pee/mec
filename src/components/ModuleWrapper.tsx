@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { MODULES_REGISTRY, ModuleInfo } from '../data/modulesRegistry';
 import { LegalViewId } from '../types/legal';
-import { SiteFooter } from './common/SiteFooter';
 import { TeamScoreStrip } from '../features/multiplayer/components/TeamScoreStrip';
 import { AttemptStatusHud } from '../features/multiplayer/components/AttemptStatusHud';
 import { useTranslation } from '../i18n';
@@ -38,14 +37,15 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
   module,
   onBackToHub,
   onSwitchModule,
-  onNavigateLegal = () => {},
-  onOpenStoragePreferences = () => {},
+  onNavigateLegal: _onNavigateLegal = () => {},
+  onOpenStoragePreferences: _onOpenStoragePreferences = () => {},
   children,
 }) => {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isTeamMode, setIsTeamMode] = useState(true); // Default to team mode active for classroom discovery
+  const [isTeamMode, setIsTeamMode] = useState(true);
+  const [isTeamHudOpen, setIsTeamHudOpen] = useState(false);
   const { lang, setLang, t } = useTranslation();
 
   const toggleSound = () => {
@@ -146,7 +146,7 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
             className="retro-btn flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-[#FFF9E6] border-2 border-black text-xs font-mono font-bold text-black shadow-[2px_2px_0px_#000] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 stroke-[2.5]" />
-            <span>Hub Overview</span>
+            <span>Games Studio</span>
             <kbd className="hidden sm:inline-block ml-1 text-[10px] bg-black text-white px-1.5 py-0.5 rounded font-mono">
               Esc
             </kbd>
@@ -280,31 +280,43 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4 stroke-[2.5]" /> : <Maximize2 className="w-4 h-4 stroke-[2.5]" />}
           </button>
+
+          <button
+            onClick={() => setIsTeamHudOpen((prev) => !prev)}
+            className={`retro-btn flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border-2 border-black text-xs font-mono font-bold shadow-[2px_2px_0px_#000] cursor-pointer ${
+              isTeamHudOpen ? 'bg-[#06D6A0] text-black' : 'bg-white text-black hover:bg-[#FFF9E6]'
+            }`}
+            title="Toggle classroom team HUD"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Team HUD</span>
+          </button>
         </div>
       </header>
 
-      {/* Persistent Team Score Strip */}
-      <TeamScoreStrip
-        moduleId={module.id}
-        moduleTitle={module.title}
-        challengeTitle={challengeData.title}
-        targetGoal={challengeData.target}
-        isSolo={!isTeamMode}
-        onToggleMode={() => setIsTeamMode(!isTeamMode)}
-      />
-
-      {/* Server-Timed Attempt Counter & Expiry Countdown HUD */}
-      <AttemptStatusHud
-        moduleId={module.id}
-        soloActivityId={challengeData.soloActivityId}
-        classroomActivityId={challengeData.classroomActivityId}
-        isTeamMode={isTeamMode}
-      />
+      {/* Collapsible Team Score Strip & Attempt HUD (collapsed by default for above-the-fold game space) */}
+      {isTeamHudOpen && (
+        <>
+          <TeamScoreStrip
+            moduleId={module.id}
+            moduleTitle={module.title}
+            challengeTitle={challengeData.title}
+            targetGoal={challengeData.target}
+            isSolo={!isTeamMode}
+            onToggleMode={() => setIsTeamMode(!isTeamMode)}
+          />
+          <AttemptStatusHud
+            moduleId={module.id}
+            soloActivityId={challengeData.soloActivityId}
+            classroomActivityId={challengeData.classroomActivityId}
+            isTeamMode={isTeamMode}
+          />
+        </>
+      )}
 
       {/* Module Content Area */}
-      <main className="flex-1 relative pb-12">
-        {/* Collaborative Challenge Live Overlay when in Team Mode */}
-        {isTeamMode && challengeData.component && (
+      <main className="flex-1 relative pb-16">
+        {isTeamHudOpen && isTeamMode && challengeData.component && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4">
             {challengeData.component}
           </div>
@@ -315,13 +327,6 @@ export const ModuleWrapper: React.FC<ModuleWrapperProps> = ({
           {children}
         </div>
       </main>
-
-      {/* Comprehensive Site Footer for all modules */}
-      <SiteFooter
-        onSelectModule={onSwitchModule}
-        onNavigateLegal={onNavigateLegal}
-        onOpenStoragePreferences={onOpenStoragePreferences}
-      />
     </div>
   );
 };

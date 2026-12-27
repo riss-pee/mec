@@ -114,6 +114,24 @@ export const StudentNavigation: React.FC<StudentNavigationProps> = ({
           </button>
 
           <button
+            onClick={() => {
+              window.location.hash = 'games';
+            }}
+            className="px-3 py-1.5 rounded-lg border-2 border-transparent text-slate-700 hover:text-black hover:border-black/30 transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>Games</span>
+          </button>
+
+          <button
+            onClick={() => {
+              window.location.hash = 'courses';
+            }}
+            className="px-3 py-1.5 rounded-lg border-2 border-transparent text-slate-700 hover:text-black hover:border-black/30 transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>Courses</span>
+          </button>
+
+          <button
             onClick={onNavigateAchievements}
             className={`px-3 py-1.5 rounded-lg border-2 transition-all flex items-center gap-1.5 cursor-pointer ${
               activeSection === 'achievements'

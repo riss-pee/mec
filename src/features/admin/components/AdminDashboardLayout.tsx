@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { AdminGameTierPanel } from './AdminGameTierPanel';
 import {
   LayoutDashboard,
   Users,
@@ -412,13 +413,16 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
               {activeTab === 'teacher-applications' && <TeacherApplicationsTab />}
 
               {activeTab === 'modules' && (
-                <ModuleManagementTab
-                  modules={modules}
-                  onUpdateModule={async (id, updates) => {
-                    await adminService.updateModuleConfig(id, updates);
-                    loadPlatformData();
-                  }}
-                />
+                <>
+                  <AdminGameTierPanel />
+                  <ModuleManagementTab
+                    modules={modules}
+                    onUpdateModule={async (id, updates) => {
+                      await adminService.updateModuleConfig(id, updates);
+                      loadPlatformData();
+                    }}
+                  />
+                </>
               )}
 
               {activeTab === 'classrooms' && (

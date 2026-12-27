@@ -1,26 +1,25 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  X, 
-  Lock, 
-  Mail, 
-  User, 
-  GraduationCap, 
-  School, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  Sparkles,
+import { motion } from 'motion/react';
+import {
+  X,
+  Lock,
+  Mail,
+  User,
+  GraduationCap,
+  School,
+  Eye,
+  EyeOff,
+  ArrowRight,
   ShieldCheck,
-  CheckCircle2
 } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 import { isDevFallback } from '../services/authService';
+import { supabase, isSupabaseConfigured } from '../../../lib/supabase';
 import { UserRole, AuthModalView } from '../types';
 import { toast } from 'sonner';
 
 export const AuthModal: React.FC = () => {
-  const { isAuthModalOpen, authModalView, openAuthModal, closeAuthModal, signIn, signUp, enterAsGuest } = useAuth();
+  const { isAuthModalOpen, authModalView, closeAuthModal, signIn, signUp, enterAsGuest } = useAuth();
 
   const [view, setView] = useState<AuthModalView>(authModalView);
   const [email, setEmail] = useState('');
@@ -31,9 +30,9 @@ export const AuthModal: React.FC = () => {
   const [schoolName, setSchoolName] = useState('');
   const [grade, setGrade] = useState('');
   const [guestNickname, setGuestNickname] = useState('');
+  const [showExtraSignUpOptions, setShowExtraSignUpOptions] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Sync internal view with prop
   React.useEffect(() => {
     setView(authModalView);
   }, [authModalView]);
@@ -83,6 +82,50 @@ export const AuthModal: React.FC = () => {
     }
   };
 
+  const handleGoogleAuth = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      toast.info('Google sign-in requires Supabase configuration.');
+      return;
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      toast.error(error.message || 'Google sign-in failed.');
+    }
+  };
+
+  const handleMagicLink = async () => {
+    if (!email.trim()) {
+      toast.error('Enter your email address first to receive a magic link.');
+      return;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      toast.info('Magic link sign-up requires Supabase configuration.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            display_name: displayName.trim() || email.split('@')[0],
+            role: 'student',
+          },
+        },
+      });
+      if (error) throw error;
+      toast.success('Magic sign-in link sent! Check your email.');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not send magic link.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleGuestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     enterAsGuest(guestNickname.trim() || undefined);
@@ -101,92 +144,108 @@ export const AuthModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 font-sans">
       {/* Backdrop */}
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={closeAuthModal}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+        className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
         aria-hidden="true"
       />
 
       {/* Modal Dialog */}
       <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 15 }}
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 15 }}
+        exit={{ opacity: 0, scale: 0.96, y: 10 }}
+        transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
         role="dialog"
         aria-labelledby="auth-modal-title"
         aria-modal="true"
-        className="relative z-10 w-full max-w-md bg-[#FFFDF5] border-3 border-black brutal-shadow-lg rounded-2xl p-6 sm:p-8 text-slate-900 select-none overflow-hidden max-h-[92vh] overflow-y-auto"
+        className="relative z-10 w-full max-w-md bg-white border border-slate-200 shadow-2xl rounded-2xl p-6 sm:p-8 text-slate-900 select-none overflow-hidden max-h-[92vh] overflow-y-auto"
       >
         {/* Top Header */}
-        <div className="flex items-center justify-between pb-4 border-b-2 border-black/10 mb-6">
-          <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded bg-[#FFD166] border border-black flex items-center justify-center font-mono font-bold text-xs shadow-[1px_1px_0px_#000]">
-              Z
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-6">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center font-bold text-xs text-white shadow-xs">
+              MEC
             </span>
-            <span className="font-mono font-black text-xs uppercase tracking-wider text-black">
-              ZIRNA STEM PASSPORT
+            <span className="font-semibold text-sm text-slate-900">
+              Mizoram Education Centre
             </span>
           </div>
 
           <button
             onClick={closeAuthModal}
-            className="w-8 h-8 rounded-lg border-2 border-black bg-white hover:bg-slate-100 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
             aria-label="Close dialog"
           >
-            <X className="w-4 h-4 stroke-[2.5]" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* View Selection Tabs */}
         {view !== 'forgot-password' && (
-          <div className="grid grid-cols-2 gap-2 p-1 bg-white border-2 border-black rounded-lg mb-6 text-xs font-mono font-bold">
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl mb-6 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setView('sign-in')}
-              className={`py-2 rounded-md transition-all cursor-pointer ${
+              className={`py-2 rounded-lg transition-all cursor-pointer ${
                 view === 'sign-in'
-                  ? 'bg-[#FFD166] text-black border border-black shadow-[1px_1px_0px_#000]'
-                  : 'text-slate-600 hover:text-black'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Sign In
+              Log In
             </button>
             <button
               type="button"
               onClick={() => setView('sign-up')}
-              className={`py-2 rounded-md transition-all cursor-pointer ${
+              className={`py-2 rounded-lg transition-all cursor-pointer ${
                 view === 'sign-up'
-                  ? 'bg-[#FFD166] text-black border border-black shadow-[1px_1px_0px_#000]'
-                  : 'text-slate-600 hover:text-black'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Create Account
+              Sign Up
             </button>
           </div>
         )}
 
-        {/* ============================================================
-            VIEW 1: SIGN IN
-            ============================================================ */}
+        {/* VIEW 1: SIGN IN */}
         {view === 'sign-in' && (
           <div>
             <div className="mb-5">
-              <h2 id="auth-modal-title" className="text-xl sm:text-2xl font-black text-black font-sans tracking-tight">
-                Welcome back, Learner!
+              <h2 id="auth-modal-title" className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                Welcome back
               </h2>
-              <p className="text-xs text-slate-600 font-medium font-sans mt-1">
-                Access your personalized STEM dashboard, learning streak, and classroom sessions.
+              <p className="text-xs text-slate-500 mt-1">
+                Access your courses, learning streak, and classroom sessions.
               </p>
             </div>
 
-            <form onSubmit={handleSignInSubmit} className="space-y-4 font-mono text-xs">
+            {isSupabaseConfigured && (
+              <div className="mb-4 space-y-3">
+                <button
+                  type="button"
+                  onClick={handleGoogleAuth}
+                  className="w-full py-2.5 px-3 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl font-semibold text-xs text-slate-700 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Continue with Google</span>
+                </button>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <div className="flex-1 h-px bg-slate-200" />
+                  <span>or with email</span>
+                  <div className="flex-1 h-px bg-slate-200" />
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSignInSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-slate-800 mb-1">Email Address</label>
+                <label className="block font-semibold text-slate-700 mb-1.5">Email Address</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -195,18 +254,18 @@ export const AuthModal: React.FC = () => {
                     placeholder="student@school.edu"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                   />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold text-slate-800">Password</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="font-semibold text-slate-700">Password</label>
                   <button
                     type="button"
                     onClick={() => setView('forgot-password')}
-                    className="text-[11px] text-blue-700 hover:underline cursor-pointer"
+                    className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
                   >
                     Forgot password?
                   </button>
@@ -219,12 +278,13 @@ export const AuthModal: React.FC = () => {
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-9 pr-10 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                    className="w-full pl-9 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -234,103 +294,82 @@ export const AuthModal: React.FC = () => {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="retro-btn w-full py-2.5 bg-[#FFD166] hover:bg-[#ffc63a] text-black border-2 border-black rounded-lg font-bold shadow-[2px_2px_0px_#000] flex items-center justify-center gap-2 cursor-pointer mt-2"
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-semibold text-sm shadow-xs transition-transform duration-150 active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>{isSubmitting ? 'Signing in...' : 'Sign In to Dashboard'}</span>
-                <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>{isSubmitting ? 'Signing In...' : 'Log In'}</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
             </form>
 
-            {/* Quick Demo Logins strictly for offline local development */}
-            {import.meta.env.DEV && (<>{isDevFallback && (
-            <div className="mt-6 pt-4 border-t border-black/10">
-              <div className="text-[10px] font-mono uppercase text-slate-500 font-bold mb-2">
-                Quick 1-Click Demo Accounts (Dev Only):
+            {import.meta.env.DEV && isDevFallback && (
+              <div className="mt-5 pt-4 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-400 uppercase mb-2">
+                  Offline Dev Demo Accounts
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={fillDemoTeacher}
+                    className="px-2 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 transition-colors text-center cursor-pointer"
+                  >
+                    Fill Teacher
+                  </button>
+                  <button
+                    type="button"
+                    onClick={fillDemoStudent}
+                    className="px-2 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition-colors text-center cursor-pointer"
+                  >
+                    Fill Student
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px] font-mono font-bold">
-                <button
-                  type="button"
-                  onClick={fillDemoTeacher}
-                  className="px-2 py-1.5 rounded bg-[#EDE9FE] hover:bg-[#ddd6fe] border border-black text-purple-900 transition-colors text-center cursor-pointer"
-                >
-                  👩‍🏫 Fill Teacher
-                </button>
-                <button
-                  type="button"
-                  onClick={fillDemoStudent}
-                  className="px-2 py-1.5 rounded bg-[#E0F2FE] hover:bg-[#bae6fd] border border-black text-sky-900 transition-colors text-center cursor-pointer"
-                >
-                  🚀 Fill Student
-                </button>
-              </div>
-            </div>
-            )}</>)}
+            )}
 
-            {/* Guest Entry Option */}
             <div className="mt-4 text-center">
               <button
                 type="button"
                 onClick={() => setView('guest-picker')}
-                className="text-xs font-mono text-slate-600 hover:text-black hover:underline cursor-pointer"
+                className="text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline cursor-pointer"
               >
-                Don't have an account? Continue as Guest →
+                Don&apos;t have an account? Continue as Guest →
               </button>
             </div>
           </div>
         )}
 
-        {/* ============================================================
-            VIEW 2: CREATE ACCOUNT
-            ============================================================ */}
+        {/* VIEW 2: CREATE ACCOUNT */}
         {view === 'sign-up' && (
           <div>
             <div className="mb-4">
-              <h2 id="auth-modal-title" className="text-xl sm:text-2xl font-black text-black font-sans tracking-tight">
-                Create Your STEM Account
+              <h2 id="auth-modal-title" className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                Create your account
               </h2>
-              <p className="text-xs text-slate-600 font-medium font-sans mt-1">
-                Save your progress, unlock achievements, and join classroom team battles.
+              <p className="text-xs text-slate-500 mt-1">
+                Start in seconds — just your name, email, and password.
               </p>
             </div>
 
-            {/* Role Selection: Student vs Teacher */}
-            <div className="mb-4">
-              <label className="block text-xs font-mono font-bold text-slate-800 mb-1.5">
-                I am signing up as:
-              </label>
-              <div className="grid grid-cols-2 gap-2 font-mono text-xs font-bold">
+            {isSupabaseConfigured && (
+              <div className="mb-4 space-y-3">
                 <button
                   type="button"
-                  onClick={() => setRole('student')}
-                  className={`p-2.5 rounded-lg border-2 border-black flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                    role === 'student'
-                      ? 'bg-[#06D6A0] text-black shadow-[2px_2px_0px_#000]'
-                      : 'bg-white text-slate-600 hover:text-black'
-                  }`}
+                  onClick={handleGoogleAuth}
+                  className="w-full py-2.5 px-3 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl font-semibold text-xs text-slate-700 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <GraduationCap className="w-4 h-4" />
-                  <span>Student</span>
+                  <span>Continue with Google</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setRole('teacher')}
-                  className={`p-2.5 rounded-lg border-2 border-black flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                    role === 'teacher'
-                      ? 'bg-[#C4B5FD] text-black shadow-[2px_2px_0px_#000]'
-                      : 'bg-white text-slate-600 hover:text-black'
-                  }`}
-                >
-                  <School className="w-4 h-4" />
-                  <span>Teacher</span>
-                </button>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <div className="flex-1 h-px bg-slate-200" />
+                  <span>or with email</span>
+                  <div className="flex-1 h-px bg-slate-200" />
+                </div>
               </div>
-            </div>
+            )}
 
-            <form onSubmit={handleSignUpSubmit} className="space-y-3 font-mono text-xs">
+            <form onSubmit={handleSignUpSubmit} className="space-y-3.5 text-xs">
               <div>
-                <label className="block font-bold text-slate-800 mb-1">
-                  {role === 'student' ? 'Nickname / Display Name' : 'Full Name & Title'}
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {role === 'student' ? 'Full Name / Nickname' : 'Full Name & Title'}
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -340,13 +379,13 @@ export const AuthModal: React.FC = () => {
                     placeholder={role === 'student' ? 'e.g. MizoLearner42' : 'e.g. Miss Lalrinawmi'}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-800 mb-1">Email Address</label>
+                <label className="block font-semibold text-slate-700 mb-1">Email Address</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -355,13 +394,13 @@ export const AuthModal: React.FC = () => {
                     placeholder="learner@school.edu"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-800 mb-1">Password</label>
+                <label className="block font-semibold text-slate-700 mb-1">Password</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -371,119 +410,164 @@ export const AuthModal: React.FC = () => {
                     placeholder="At least 6 characters"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-9 pr-10 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                    className="w-full pl-9 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              {/* Optional school info */}
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">School (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Govt Mizo HS"
-                    value={schoolName}
-                    onChange={(e) => setSchoolName(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">
-                    {role === 'student' ? 'Class/Grade' : 'Department'}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder={role === 'student' ? 'Class 6' : 'Science Dept'}
-                    value={grade}
-                    onChange={(e) => setGrade(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
-                  />
-                </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowExtraSignUpOptions(!showExtraSignUpOptions)}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                >
+                  {showExtraSignUpOptions ? '− Hide school / teacher options' : '+ Optional: Teacher role, school, or grade'}
+                </button>
               </div>
 
-              {/* Responsible privacy note */}
-              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-mono text-emerald-800 flex items-start gap-2">
+              {showExtraSignUpOptions && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                  <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setRole('student')}
+                      className={`p-2 rounded-lg border flex items-center justify-center gap-1.5 cursor-pointer ${
+                        role === 'student'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      <span>Student</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRole('teacher')}
+                      className={`p-2 rounded-lg border flex items-center justify-center gap-1.5 cursor-pointer ${
+                        role === 'teacher'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      <School className="w-3.5 h-3.5" />
+                      <span>Teacher</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">School (Optional)</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Govt Mizo HS"
+                        value={schoolName}
+                        onChange={(e) => setSchoolName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        {role === 'student' ? 'Class/Grade' : 'Department'}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={role === 'student' ? 'Class 6' : 'Science Dept'}
+                        value={grade}
+                        onChange={(e) => setGrade(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isSupabaseConfigured && (
+                <button
+                  type="button"
+                  onClick={handleMagicLink}
+                  disabled={isSubmitting}
+                  className="w-full py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl font-medium text-xs text-slate-700 cursor-pointer"
+                >
+                  Or email me a one-click Magic Link (No password)
+                </button>
+              )}
+
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-100 text-[11px] text-emerald-800 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  Zero tracking. Pseudonymous student identities welcome. We collect only what is strictly required to save progress.
+                  We collect only what is needed to save your course and game progress.
                 </span>
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="retro-btn w-full py-2.5 bg-[#06D6A0] hover:bg-[#05b888] text-black border-2 border-black rounded-lg font-bold shadow-[2px_2px_0px_#000] flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-semibold text-sm shadow-xs transition-transform duration-150 active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>{isSubmitting ? 'Creating Account...' : 'Register & Launch Dashboard'}</span>
-                <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>{isSubmitting ? 'Creating Account...' : 'Create Account'}</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
             </form>
           </div>
         )}
 
-        {/* ============================================================
-            VIEW 3: GUEST PICKER
-            ============================================================ */}
+        {/* VIEW 3: GUEST PICKER */}
         {view === 'guest-picker' && (
           <div>
             <div className="mb-4">
-              <h2 id="auth-modal-title" className="text-xl font-black text-black font-sans tracking-tight">
+              <h2 id="auth-modal-title" className="text-xl font-bold text-slate-900 tracking-tight">
                 Continue as Guest
               </h2>
-              <p className="text-xs text-slate-600 font-medium font-sans mt-1">
-                Explore all 7 STEM modules and join classroom sessions without creating a permanent account.
+              <p className="text-xs text-slate-500 mt-1">
+                Explore interactive STEM modules without creating an account.
               </p>
             </div>
 
-            <form onSubmit={handleGuestSubmit} className="space-y-4 font-mono text-xs">
+            <form onSubmit={handleGuestSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-slate-800 mb-1">Choose a Nickname</label>
+                <label className="block font-semibold text-slate-700 mb-1">Choose a Nickname</label>
                 <input
                   type="text"
                   placeholder="e.g. StarLearner or Alex"
                   value={guestNickname}
                   onChange={(e) => setGuestNickname(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                 />
               </div>
 
               <button
                 type="submit"
-                className="retro-btn w-full py-2.5 bg-[#FFD166] hover:bg-[#ffc63a] text-black border-2 border-black rounded-lg font-bold shadow-[2px_2px_0px_#000] flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-sm shadow-xs transition-transform duration-150 active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Start Playing as Guest</span>
-                <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+                <ArrowRight className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setView('sign-in')}
-                className="w-full py-2 text-slate-600 hover:text-black text-xs font-mono cursor-pointer"
+                className="w-full py-2 text-slate-500 hover:text-slate-900 text-xs font-medium cursor-pointer"
               >
-                ← Back to Sign In
+                ← Back to Log In
               </button>
             </form>
           </div>
         )}
 
-        {/* ============================================================
-            VIEW 4: FORGOT PASSWORD
-            ============================================================ */}
+        {/* VIEW 4: FORGOT PASSWORD */}
         {view === 'forgot-password' && (
           <div>
             <div className="mb-4">
-              <h2 id="auth-modal-title" className="text-xl font-black text-black font-sans tracking-tight">
+              <h2 id="auth-modal-title" className="text-xl font-bold text-slate-900 tracking-tight">
                 Reset Password
               </h2>
-              <p className="text-xs text-slate-600 font-medium font-sans mt-1">
+              <p className="text-xs text-slate-500 mt-1">
                 Enter your email address to receive password reset instructions.
               </p>
             </div>
@@ -494,23 +578,23 @@ export const AuthModal: React.FC = () => {
                 toast.success('Password reset link sent to your email.');
                 setView('sign-in');
               }}
-              className="space-y-4 font-mono text-xs"
+              className="space-y-4 text-xs"
             >
               <div>
-                <label className="block font-bold text-slate-800 mb-1">Email Address</label>
+                <label className="block font-semibold text-slate-700 mb-1">Email Address</label>
                 <input
                   type="email"
                   required
                   placeholder="student@school.edu"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs"
+                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                 />
               </div>
 
               <button
                 type="submit"
-                className="retro-btn w-full py-2.5 bg-[#FFD166] text-black border-2 border-black rounded-lg font-bold shadow-[2px_2px_0px_#000] cursor-pointer"
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-sm shadow-xs cursor-pointer"
               >
                 Send Reset Link
               </button>
@@ -518,9 +602,9 @@ export const AuthModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setView('sign-in')}
-                className="w-full py-2 text-slate-600 hover:text-black text-xs font-mono cursor-pointer"
+                className="w-full py-2 text-slate-500 hover:text-slate-900 text-xs font-medium cursor-pointer"
               >
-                ← Return to Sign In
+                ← Back to Log In
               </button>
             </form>
           </div>

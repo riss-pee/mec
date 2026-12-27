@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { emitGameEventToParent } from '../../utils/gameBridge';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   BookOpen,
@@ -61,6 +62,15 @@ function AppContent() {
     setStats((prev) => {
       const updated = updater(prev);
       writeConsentedStorage(STORAGE_KEY, JSON.stringify(updated), 'functional');
+      if (updated.completedChallenges.length > prev.completedChallenges.length) {
+        emitGameEventToParent({
+          moduleId: 'symmetry-match',
+          activityName: `Symmetry Challenge #${updated.completedChallenges.length}`,
+          score: 100,
+          maxScore: 100,
+          completed: true,
+        });
+      }
       return updated;
     });
   };

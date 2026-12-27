@@ -132,123 +132,119 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F5F0] text-slate-900 flex flex-col font-sans selection:bg-[#FFD166] selection:text-black">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
       {/* Top Header Bar */}
-      <header className="bg-white border-b-3 border-black px-4 sm:px-8 py-3 flex items-center justify-between select-none">
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between select-none">
         <button
           onClick={onBackToHub}
-          className="flex items-center gap-2 text-xs font-mono font-bold text-slate-700 hover:text-black transition-colors cursor-pointer"
+          className="flex items-center gap-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to STEM Studio Hub</span>
+          <span>Back to Home</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          <span className="w-6 h-6 rounded bg-[#FFD166] border border-black flex items-center justify-center font-mono font-bold text-xs shadow-[1px_1px_0px_#000]">
-            Z
+        <div className="flex items-center gap-2.5">
+          <span className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center font-bold text-xs text-white">
+            MEC
           </span>
-          <span className="font-mono font-black text-xs uppercase tracking-wider text-black">
-            ZIRNA STEM PASSPORT
+          <span className="font-semibold text-xs sm:text-sm text-slate-900">
+            Mizoram Education Centre
           </span>
         </div>
       </header>
 
       {/* Main Split-Screen Container */}
-      <main className="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-10 gap-8 items-center justify-center">
-        {/* ============================================================
-            LEFT PANEL: BRANDING, PIXEL ART & 6 CORE BENEFITS
-            ============================================================ */}
+      <main className="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-10 gap-10 items-center justify-center">
+        {/* LEFT PANEL */}
         <div className="w-full lg:w-1/2 space-y-6">
           <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-[#06D6A0]/20 border-2 border-black font-mono font-bold text-xs text-black shadow-[2px_2px_0px_#000]">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-800" />
-              <span>CHILD-FRIENDLY & SURVEILLANCE-FREE STEM PASSPORT</span>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 font-semibold text-xs text-emerald-800">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+              <span>STUDENT &amp; EDUCATOR PASSPORT</span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-mono font-black text-black tracking-tight leading-tight">
+            <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight leading-tight">
               Your Learning Journey, All in One Place
             </h1>
-            <p className="text-sm font-mono text-slate-700 leading-relaxed">
-              Explore interactive mathematics, optics, and geometry workshops. Students sign in with a simple username—no personal email address required.
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Explore interactive mathematics, optics, and geometry workshops, watch video lectures, and track your mastery.
             </p>
           </div>
 
-          {/* 6 Key Benefits Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
-            <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-              <div className="flex items-center gap-2 font-bold text-black mb-1">
-                <CheckCircle2 className="w-4 h-4 text-[#06D6A0]" />
-                <span>1. Save Your Progress</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 mb-1">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>Save Your Progress</span>
               </div>
-              <p className="text-[11px] text-slate-600">Continue learning seamlessly from where you left off.</p>
+              <p className="text-slate-500">Continue learning seamlessly from where you left off.</p>
             </div>
 
-            <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-              <div className="flex items-center gap-2 font-bold text-black mb-1">
-                <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
-                <span>2. Track Learning Streaks</span>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 mb-1">
+                <Flame className="w-4 h-4 text-amber-500" />
+                <span>Track Learning Streaks</span>
               </div>
-              <p className="text-[11px] text-slate-600">Build non-punitive daily study habits without penalty.</p>
+              <p className="text-slate-500">Build steady daily study habits at your own pace.</p>
             </div>
 
-            <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-              <div className="flex items-center gap-2 font-bold text-black mb-1">
-                <Award className="w-4 h-4 text-[#C4B5FD]" />
-                <span>3. Earn Achievements</span>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 mb-1">
+                <Award className="w-4 h-4 text-indigo-600" />
+                <span>Earn Achievements</span>
               </div>
-              <p className="text-[11px] text-slate-600">Unlock 8 meaningful STEM badges as you master labs.</p>
+              <p className="text-slate-500">Unlock STEM badges as you complete courses and labs.</p>
             </div>
 
-            <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-              <div className="flex items-center gap-2 font-bold text-black mb-1">
-                <LayoutDashboard className="w-4 h-4 text-[#38BDF8]" />
-                <span>4. Access Your Dashboard</span>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 mb-1">
+                <LayoutDashboard className="w-4 h-4 text-sky-600" />
+                <span>Personal Dashboard</span>
               </div>
-              <p className="text-[11px] text-slate-600">Review completed courses, accuracy metrics, and analytics.</p>
+              <p className="text-slate-500">Review completed courses, accuracy metrics, and analytics.</p>
             </div>
 
-            <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-              <div className="flex items-center gap-2 font-bold text-black mb-1">
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 mb-1">
                 <Users className="w-4 h-4 text-emerald-600" />
-                <span>5. Join Classrooms</span>
+                <span>Join Classrooms</span>
               </div>
-              <p className="text-[11px] text-slate-600">Participate in live collaborative battles with your school team.</p>
+              <p className="text-slate-500">Participate in live collaborative sessions with your class.</p>
             </div>
 
-            <div className="p-3 bg-white border-2 border-black rounded-xl shadow-[2px_2px_0px_#000]">
-              <div className="flex items-center gap-2 font-bold text-black mb-1">
-                <Compass className="w-4 h-4 text-[#FFD166]" />
-                <span>6. Discover Pathways</span>
+            <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 mb-1">
+                <Compass className="w-4 h-4 text-amber-600" />
+                <span>Structured Pathways</span>
               </div>
-              <p className="text-[11px] text-slate-600">Explore structured MBSE and NCERT syllabus tracks.</p>
+              <p className="text-slate-500">Explore MBSE and NCERT aligned video &amp; game tracks.</p>
             </div>
           </div>
 
-          <div className="p-3.5 bg-amber-50 border-2 border-black rounded-xl shadow-[2px_2px_0px_#000] font-mono text-[11px] flex items-center gap-2.5">
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs flex items-center gap-3">
             <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
-            <span className="text-slate-800">
-              <strong>Children's Privacy Protection:</strong> Student accounts are created directly by certified teachers with pseudonymous usernames. No personal student data is ever sold or tracked.
+            <span className="text-emerald-900">
+              <strong>Student Privacy First:</strong> Classroom student accounts can use pseudonymous usernames provisioned by teachers—no personal student data is sold.
             </span>
           </div>
         </div>
 
-        {/* ============================================================
-            RIGHT PANEL: AUTHENTICATION FORM (TABS: STUDENT, TEACHER, REQUEST)
-            ============================================================ */}
+        {/* RIGHT PANEL */}
         <div className="w-full lg:w-1/2 max-w-md">
           <motion.div
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            className="bg-[#FFFDF5] border-3 border-black shadow-[6px_6px_0px_#000] rounded-2xl p-6 sm:p-8 font-mono select-none"
+            transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
+            className="bg-white border border-slate-200 shadow-xl rounded-3xl p-6 sm:p-8 select-none"
           >
             {/* Top Tab Mode Selector */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#F5F5F0] border-2 border-black rounded-xl mb-6 text-xs font-bold">
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl mb-6 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => { setMode('student-login'); setErrorMsg(null); }}
                 className={`py-2 px-1 rounded-lg transition-all text-center cursor-pointer ${
                   mode === 'student-login'
-                    ? 'bg-[#FFD166] text-black border border-black shadow-[1px_1px_0px_#000]'
-                    : 'text-slate-600 hover:text-black'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Student
@@ -259,8 +255,8 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                 onClick={() => { setMode('teacher-login'); setErrorMsg(null); }}
                 className={`py-2 px-1 rounded-lg transition-all text-center cursor-pointer ${
                   mode === 'teacher-login'
-                    ? 'bg-[#C4B5FD] text-black border border-black shadow-[1px_1px_0px_#000]'
-                    : 'text-slate-600 hover:text-black'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Teacher
@@ -271,19 +267,18 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                 onClick={() => { setMode('teacher-request'); setErrorMsg(null); }}
                 className={`py-2 px-1 rounded-lg transition-all text-center cursor-pointer ${
                   mode === 'teacher-request'
-                    ? 'bg-[#06D6A0] text-black border border-black shadow-[1px_1px_0px_#000]'
-                    : 'text-slate-600 hover:text-black'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Apply
               </button>
             </div>
 
-            {/* Error Notice */}
             {errorMsg && (
-              <div className="mb-4 p-3 rounded-lg border-2 border-rose-500 bg-rose-50 text-rose-800 text-xs flex items-start gap-2">
+              <div className="mb-4 p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span className="font-bold">{errorMsg}</span>
+                <span className="font-medium">{errorMsg}</span>
               </div>
             )}
 
@@ -291,9 +286,9 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
             {mode === 'student-login' && (
               <form onSubmit={handleStudentSubmit} className="space-y-4 text-xs">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-slate-800">Student Username</label>
-                    <span className="text-[10px] text-slate-500">No email required</span>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="font-semibold text-slate-700">Student Username</label>
+                    <span className="text-[11px] text-slate-400">No email required</span>
                   </div>
                   <div className="relative">
                     <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -303,7 +298,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                       placeholder="Enter your student username"
                       value={studentUsername}
                       onChange={(e) => setStudentUsername(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs font-bold text-black"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900"
                     />
                   </div>
                 </div>
@@ -321,7 +316,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                       placeholder="Enter 6-digit student PIN"
                       value={studentPin}
                       onChange={(e) => setStudentPin(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD166] font-mono text-xs font-bold text-black"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900"
                     />
                   </div>
                 </div>
@@ -329,7 +324,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                 <button
                   type="submit"
                   disabled={isSubmitting || isLoading}
-                  className="w-full py-3 bg-[#FFD166] hover:bg-[#ffc947] text-black font-black text-xs uppercase tracking-wider rounded-xl border-2 border-black shadow-[3px_3px_0px_#000] active:translate-x-0.5 active:translate-y-0.5 cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm rounded-xl shadow-xs transition-transform duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2"
                 >
                   <GraduationCap className="w-4 h-4" />
                   <span>{isSubmitting ? 'Verifying Student Passport...' : 'Enter Student Passport'}</span>
@@ -337,11 +332,11 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
 
                 {/* Fast Student Demo Fill (Dev Only) */}
                 {import.meta.env.DEV && isDevFallback && (
-                  <div className="pt-3 border-t border-black/10">
+                  <div className="pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={fillStudentDemo}
-                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-black/20 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <span>⚡ Fill Demo Student (alex.class06 / 123456)</span>
                     </button>
@@ -363,7 +358,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                       placeholder="teacher@school.edu"
                       value={teacherEmail}
                       onChange={(e) => setTeacherEmail(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C4B5FD] font-mono text-xs font-bold text-black"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900"
                     />
                   </div>
                 </div>
@@ -378,7 +373,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                       placeholder="••••••••••••"
                       value={teacherPassword}
                       onChange={(e) => setTeacherPassword(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-black rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C4B5FD] font-mono text-xs font-bold text-black"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900"
                     />
                   </div>
                 </div>
@@ -386,7 +381,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                 <button
                   type="submit"
                   disabled={isSubmitting || isLoading}
-                  className="w-full py-3 bg-[#C4B5FD] hover:bg-[#b3a1fc] text-black font-black text-xs uppercase tracking-wider rounded-xl border-2 border-black shadow-[3px_3px_0px_#000] active:translate-x-0.5 active:translate-y-0.5 cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm rounded-xl shadow-xs transition-transform duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2"
                 >
                   <School className="w-4 h-4" />
                   <span>{isSubmitting ? 'Authenticating Teacher...' : 'Enter Teacher Command Center'}</span>
@@ -394,11 +389,11 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
 
                 {/* Fast Teacher Demo Fill (Dev Only) */}
                 {import.meta.env.DEV && isDevFallback && (
-                  <div className="pt-3 border-t border-black/10">
+                  <div className="pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={fillTeacherDemo}
-                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-black/20 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <span>⚡ Fill Demo Teacher (teacher@zirnastem.org)</span>
                     </button>
@@ -439,7 +434,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                         placeholder="e.g. Pu Lalthanzuala Colney"
                         value={reqFullName}
                         onChange={(e) => setReqFullName(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:ring-2 focus:ring-[#06D6A0]"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                       />
                     </div>
 
@@ -451,7 +446,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                         placeholder="teacher@school.edu"
                         value={reqEmail}
                         onChange={(e) => setReqEmail(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:ring-2 focus:ring-[#06D6A0]"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                       />
                     </div>
 
@@ -463,7 +458,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                         placeholder="e.g. Synod Higher Secondary School"
                         value={reqSchool}
                         onChange={(e) => setReqSchool(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:ring-2 focus:ring-[#06D6A0]"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                       />
                     </div>
 
@@ -475,7 +470,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                         placeholder="e.g. Class 7 Mathematics Lead"
                         value={reqDesignation}
                         onChange={(e) => setReqDesignation(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:ring-2 focus:ring-[#06D6A0]"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                       />
                     </div>
 
@@ -487,14 +482,14 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
                         placeholder="e.g. Setting up class STEM battles..."
                         value={reqReason}
                         onChange={(e) => setReqReason(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border-2 border-black rounded-lg focus:ring-2 focus:ring-[#06D6A0]"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="w-full py-3 bg-[#06D6A0] hover:bg-[#05b88a] text-black font-black text-xs uppercase tracking-wider rounded-xl border-2 border-black shadow-[3px_3px_0px_#000] cursor-pointer"
+                      className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm rounded-xl shadow-xs cursor-pointer"
                     >
                       {isSubmitting ? 'Submitting Application...' : 'Submit Application for Admin Review'}
                     </button>
@@ -504,7 +499,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({ onSuccess, onBackToH
             )}
 
             {/* Quick Guest Option */}
-            <div className="mt-5 pt-4 border-t border-black/10 text-center">
+            <div className="mt-5 pt-4 border-t border-slate-100 text-center">
               <button
                 type="button"
                 onClick={() => {

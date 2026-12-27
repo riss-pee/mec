@@ -8,6 +8,7 @@ import { FacingDirection, MotionType, VehicleModel, MoveStep } from './types';
 import { MISSIONS } from './data/missions';
 import { sound } from './utils/sound';
 import { triggerConfetti } from './utils/confetti';
+import { emitGameEventToParent } from '../../utils/gameBridge';
 import { NumberLineRoad } from './components/NumberLineRoad';
 import { ControlsDeck } from './components/ControlsDeck';
 import { MissionsPanel } from './components/MissionsPanel';
@@ -301,6 +302,13 @@ export default function App() {
 
         if (customTargetPos === null && !completedMissionIds.includes(mission.id)) {
           setCompletedMissionIds((prev) => [...prev, mission.id]);
+          emitGameEventToParent({
+            moduleId: 'number-line-cruiser',
+            activityName: mission.title || `Mission ${mission.id}`,
+            score: 100,
+            maxScore: 100,
+            completed: true,
+          });
         }
 
         setCelebrationBanner({

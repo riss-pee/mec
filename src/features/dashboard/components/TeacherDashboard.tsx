@@ -35,6 +35,7 @@ import { ClassroomSession, SessionGameMode, SessionDifficulty, TeamId } from '..
 import { MODULES_REGISTRY } from '../../../data/modulesRegistry';
 import { TeacherStudentsTab } from './teacher/TeacherStudentsTab';
 import { TeacherTeamsTab } from './teacher/TeacherTeamsTab';
+import { TeacherVideoUploadPanel } from '../../courses/components/TeacherVideoUploadPanel';
 import { toast } from 'sonner';
 
 interface TeacherDashboardProps {
@@ -49,7 +50,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   onBackToHub,
 }) => {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<'sessions' | 'students' | 'teams' | 'classrooms' | 'reports'>('sessions');
+  const [activeTab, setActiveTab] = useState<'sessions' | 'students' | 'teams' | 'classrooms' | 'courses' | 'reports'>('sessions');
   const [session, setSession] = useState<ClassroomSession | null>(getActiveSession());
   const [classrooms, setClassrooms] = useState<ClassroomOption[]>([]);
   const [rosterStudents, setRosterStudents] = useState<UserProfile[]>([]);
@@ -349,6 +350,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             }`}
           >
             My Classrooms ({classrooms.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('courses')}
+            className={`px-4 py-2 rounded-t-lg border-2 border-b-0 border-black transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'courses'
+                ? 'bg-[#FB923C] text-black shadow-[2px_-2px_0px_#000] -translate-y-1'
+                : 'bg-white text-slate-600 hover:text-black'
+            }`}
+          >
+            Course &amp; Video Studio
           </button>
           <button
             onClick={() => setActiveTab('reports')}
@@ -898,6 +909,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             </div>
           </div>
         )}
+
+        {activeTab === 'courses' && <TeacherVideoUploadPanel />}
       </div>
     </div>
   );
