@@ -21,9 +21,6 @@ const LOCAL_STORAGE_TEAMS_KEY = 'zirna_classroom_teams_v1';
 // 1. isDevFallback: active strictly when DEV and Supabase is not configured
 export const isDevFallback = Boolean(import.meta.env.DEV && !isSupabaseConfigured);
 
-// Public demo login buttons are enabled unless explicitly disabled via VITE_ENABLE_DEMO_LOGIN=false
-export const isDemoLoginEnabled = import.meta.env.VITE_ENABLE_DEMO_LOGIN !== 'false';
-
 const DEFAULT_AVATARS = [
   '🦊', '🦉', '🚀', '🔬', '🌟', '📐', '⚡', '🎨', '🦁', '🐬', '🤖', '🍕'
 ];
@@ -883,66 +880,18 @@ export const adminSignInWithEmail = async (creds: SignInCredentials): Promise<Us
 };
 
 export const demoSignIn = async (role: 'student' | 'teacher' | 'admin'): Promise<UserProfile> => {
-  if (!isDemoLoginEnabled) {
+  if (!isDevFallback) {
     throw new Error('Demo login is disabled in this environment.');
   }
 
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.functions.invoke('demo-auth', {
-      body: { role },
-    });
-
-    if (error || !data?.success || !data?.session?.access_token || !data?.session?.refresh_token) {
-      let edgeErrorMsg: string | null = null;
-      const errContext = (error as { context?: { status?: number; json?: () => Promise<{ error?: string }> } } | null)?.context;
-      if (errContext && typeof errContext.json === 'function') {
-        try {
-          const parsed = await errContext.json();
-          if (parsed?.error) edgeErrorMsg = parsed.error;
-        } catch {
-          // Ignore non-JSON error payloads
-        }
-      }
-
-      if (!edgeErrorMsg && (errContext?.status === 404 || /failed to send a request|not found/i.test(error?.message || ''))) {
-        throw new Error('Demo authentication backend (demo-auth) is not deployed yet.');
-      }
-
-      throw new Error(data?.error || edgeErrorMsg || error?.message || 'Demo login failed.');
-    }
-
-    const { error: sessionErr } = await supabase.auth.setSession({
-      access_token: data.session.access_token,
-      refresh_token: data.session.refresh_token,
-    });
-
-    if (sessionErr) {
-      throw new Error(`Failed to establish verified demo session: ${sessionErr.message}`);
-    }
-
-    const profile = await getCurrentUserProfile();
-    if (!profile) {
-      throw new Error('Demo user profile could not be loaded.');
-    }
-    if (role === 'admin' && profile.role !== 'admin') {
-      await signOutUser();
-      throw new Error('Access Denied: Demo account does not possess administrative privileges.');
-    }
-    return profile;
+  const users = getStoredUsers();
+  const found = users.find((u) => u.role === role && u.status === 'active');
+  if (!found) {
+    throw new Error(`Local demo account for role "${role}" was not found.`);
   }
-
-  if (isDevFallback) {
-    const users = getStoredUsers();
-    const found = users.find((u) => u.role === role && u.status === 'active');
-    if (!found) {
-      throw new Error(`Local demo account for role "${role}" was not found.`);
-    }
-    const sanitized = sanitizeProfile(found);
-    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitized));
-    return sanitized;
-  }
-
-  throw new Error('Authentication service is not properly configured.');
+  const sanitized = sanitizeProfile(found);
+  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitized));
+  return sanitized;
 };
 
 export const signUpWithEmail = async (creds: SignUpCredentials): Promise<UserProfile> => {

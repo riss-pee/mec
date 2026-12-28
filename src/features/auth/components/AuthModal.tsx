@@ -13,7 +13,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../AuthContext';
-import { isDemoLoginEnabled } from '../services/authService';
+import { isDevFallback } from '../services/authService';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabase';
 import { UserRole, AuthModalView } from '../types';
 import { toast } from 'sonner';
@@ -313,7 +313,7 @@ export const AuthModal: React.FC = () => {
               </button>
             </form>
 
-            {isDemoLoginEnabled && (
+            {import.meta.env.DEV && isDevFallback && (
               <div className="mt-5 pt-4 border-t border-slate-100">
                 <div className="text-[11px] font-semibold text-slate-400 uppercase mb-2">
                   Quick Demo Dashboard Access

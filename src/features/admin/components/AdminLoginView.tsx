@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Shield, Lock, Mail, ArrowLeft, KeyRound, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
-import { isDemoLoginEnabled } from '../../auth/services/authService';
+import { isDevFallback } from '../../auth/services/authService';
 import { toast } from 'sonner';
 
 interface AdminLoginViewProps {
@@ -185,7 +185,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
           </div>
         </form>
 
-        {isDemoLoginEnabled && (
+        {import.meta.env.DEV && isDevFallback && (
           <div className="mt-6 pt-5 border-t border-slate-800 text-center">
             <div className="text-[11px] font-mono text-slate-500 mb-2">
               EVALUATION &amp; DEMONSTRATION ACCESS
