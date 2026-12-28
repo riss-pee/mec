@@ -25,6 +25,7 @@ interface AuthContextType {
   studentLogin: (creds: StudentLoginCredentials) => Promise<UserProfile>;
   submitTeacherRequest: (req: TeacherApplicationRequest) => Promise<TeacherApplication>;
   adminSignIn: (creds: SignInCredentials) => Promise<UserProfile>;
+  demoSignIn: (role: 'student' | 'teacher' | 'admin') => Promise<UserProfile>;
   signUp: (creds: SignUpCredentials) => Promise<UserProfile>;
   signOut: () => Promise<void>;
   signOutAllDevices: () => Promise<void>;
@@ -179,6 +180,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const demoSignIn = async (role: 'student' | 'teacher' | 'admin'): Promise<UserProfile> => {
+    setIsLoading(true);
+    try {
+      const profile = await authService.demoSignIn(role);
+      setUser(profile);
+      setIsAuthModalOpen(false);
+      toast.success(`Signed in with Demo ${role.charAt(0).toUpperCase() + role.slice(1)} account.`);
+      return profile;
+    } catch (err: any) {
+      toast.error(err.message || 'Demo login failed.');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const signUp = async (creds: SignUpCredentials): Promise<UserProfile> => {
     setIsLoading(true);
     try {
@@ -259,6 +276,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         studentLogin,
         submitTeacherRequest,
         adminSignIn,
+        demoSignIn,
         signUp,
         signOut,
         signOutAllDevices,

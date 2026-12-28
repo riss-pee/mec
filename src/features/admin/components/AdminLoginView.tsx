@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Shield, Lock, Mail, ArrowLeft, KeyRound, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
-import { isDevFallback } from '../../auth/services/authService';
+import { isDemoLoginEnabled } from '../../auth/services/authService';
 import { toast } from 'sonner';
 
 interface AdminLoginViewProps {
@@ -11,7 +11,7 @@ interface AdminLoginViewProps {
 }
 
 export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBackToHub }) => {
-  const { adminSignIn, isLoading } = useAuth();
+  const { adminSignIn, demoSignIn, isLoading } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -35,21 +35,16 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
   };
 
   const handleDemoAdminLogin = async () => {
-    const demoEmail = 'admin@zirnastem.org';
-    const demoPassword = 'admin123';
-    setEmail(demoEmail);
-    setPassword(demoPassword);
     setErrorMsg(null);
     setIsSubmitting(true);
     try {
-      await adminSignIn({ email: demoEmail, password: demoPassword });
-      toast.success('Signed in with Admin Demo account.');
+      await demoSignIn('admin');
       onSuccess();
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Demo admin login failed. Ensure admin@zirnastem.org has role = "admin" in Supabase profiles.'
+          : 'Demo admin login failed.'
       );
     } finally {
       setIsSubmitting(false);
@@ -190,7 +185,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onSuccess, onBac
           </div>
         </form>
 
-        {import.meta.env.DEV && isDevFallback && (
+        {isDemoLoginEnabled && (
           <div className="mt-6 pt-5 border-t border-slate-800 text-center">
             <div className="text-[11px] font-mono text-slate-500 mb-2">
               EVALUATION &amp; DEMONSTRATION ACCESS
