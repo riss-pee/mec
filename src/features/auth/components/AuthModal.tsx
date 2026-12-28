@@ -19,7 +19,7 @@ import { UserRole, AuthModalView } from '../types';
 import { toast } from 'sonner';
 
 export const AuthModal: React.FC = () => {
-  const { isAuthModalOpen, authModalView, closeAuthModal, signIn, signUp, enterAsGuest } = useAuth();
+  const { isAuthModalOpen, authModalView, closeAuthModal, signIn, demoSignIn, signUp, enterAsGuest } = useAuth();
 
   const [view, setView] = useState<AuthModalView>(authModalView);
   const [email, setEmail] = useState('');
@@ -132,13 +132,9 @@ export const AuthModal: React.FC = () => {
   };
 
   const handleDemoTeacherLogin = async () => {
-    const demoEmail = 'teacher@zirnastem.org';
-    const demoPassword = 'dev-teacher-local';
-    setEmail(demoEmail);
-    setPassword(demoPassword);
     setIsSubmitting(true);
     try {
-      await signIn({ email: demoEmail, password: demoPassword });
+      await demoSignIn('teacher');
       window.location.hash = 'teacher';
     } catch {
       // Error handled in context
@@ -148,13 +144,9 @@ export const AuthModal: React.FC = () => {
   };
 
   const handleDemoStudentLogin = async () => {
-    const demoEmail = 'alex@zirnastem.org';
-    const demoPassword = '829410';
-    setEmail(demoEmail);
-    setPassword(demoPassword);
     setIsSubmitting(true);
     try {
-      await signIn({ email: demoEmail, password: demoPassword });
+      await demoSignIn('student');
       window.location.hash = 'dashboard';
     } catch {
       // Error handled in context

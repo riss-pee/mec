@@ -879,6 +879,21 @@ export const adminSignInWithEmail = async (creds: SignInCredentials): Promise<Us
   return profile;
 };
 
+export const demoSignIn = async (role: 'student' | 'teacher' | 'admin'): Promise<UserProfile> => {
+  if (!isDevFallback) {
+    throw new Error('Demo login is disabled in this environment.');
+  }
+
+  const users = getStoredUsers();
+  const found = users.find((u) => u.role === role && u.status === 'active');
+  if (!found) {
+    throw new Error(`Local demo account for role "${role}" was not found.`);
+  }
+  const sanitized = sanitizeProfile(found);
+  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(sanitized));
+  return sanitized;
+};
+
 export const signUpWithEmail = async (creds: SignUpCredentials): Promise<UserProfile> => {
   const safeRole: UserRole = creds.role === 'admin' ? 'student' : creds.role;
 
